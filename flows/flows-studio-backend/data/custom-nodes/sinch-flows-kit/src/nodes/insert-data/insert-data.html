@@ -1,0 +1,1045 @@
+<script type="text/javascript">
+  /**
+   * ============================================================================
+   * INSERT-DATA NODE REGISTRATION & EDITOR DEFINITION
+   * ============================================================================
+   *
+   * This node enables users to insert records into a Flows Studio table.
+   * It provides a visual editor for mapping message properties or static values
+   * to table columns with type validation.
+   *
+   * Configuration:
+   * - category: "Flows Tables" - Node category in the palette
+   * - inputs: 1 - Accepts trigger messages
+   * - outputs: 2 - Success path (output 0) and Error path (output 1)
+   * - color: "#4A90E2" - Blue theme color for palette visibility
+   */
+  RED.nodes.registerType("insert-data", {
+    category: "Flows Tables",
+    color: "#4A90E2",
+    defaults: {
+      name: { value: "" },
+      collection: { value: "", required: true }, // Target table must be selected
+      columnMappings: { value: [] }, // Array of column->value mappings
+    },
+    inputs: 1,
+    outputs: 2,
+    inputLabels: ["Trigger"],
+    outputLabels: ["Success", "Error"],
+    icon: "file.svg",
+    paletteLabel: "Insert Data",
+    label: function () {
+      return this.name || "Insert Data";
+    },
+
+    /**
+     * EDITOR INITIALIZATION - Called when the node editor dialog opens
+     *
+     * Responsibilities:
+     * 1. Initialize DOM references and state variables
+     * 2. Load available tables from backend
+     * 3. Render column mapping UI with validation
+     * 4. Manage user interactions (selection, input, search)
+     * 5. Preserve and restore previous mappings
+     */
+    /**
+     * ONEDITPREPARE - Node editor dialog lifecycle handler
+     *
+     * Called when the node editor is opened. Initializes the entire editor UI,
+     * loads available tables and columns, sets up event listeners, and restores
+     * previous user configurations. This is where all editor setup occurs.
+     */
+    oneditprepare: function () {
+      const node = this;
+
+      /**
+       * ALL TABLES CACHE - In-memory cache of all available tables and columns
+       *
+       * Stores complete table schema for quick access during rendering.
+       * Populated once during load and updated when user clicks refresh.
+       * Maps table name to columns array: { tableName: [columns] }
+       */
+      let allTablesCache = {};
+
+      // ========================================================================
+      // DOM ELEMENT REFERENCES - Cache jQuery selectors for performance
+      // ========================================================================
+      const $collection = $("#node-input-collection"); // Table selection dropdown
+      const $status = $("#collection-status"); // Status message display
+      const $columns = $("#columns-container"); // Table rows container
+      const $search = $("#column-search"); // Column search filter input
+      const $count = $("#column-count"); // Counter of mapped columns
+      const $loadBtn = $("#load-collections-btn"); // Refresh button
+
+      // ========================================================================
+      // STATE VARIABLES - Manage editor state and user mappings
+      // ========================================================================
+      let currentColumns = []; // Array of column objects from selected table
+      let mappingMap = {}; // Current mappings: { columnName: { value, valueType, columnType } }
+      let savedMappings = {}; // Backup of original mappings for undo/reset
+      let isLoading = false; // Loading state to prevent duplicate requests
+
+      // ========================================================================
+      // RESTORE PREVIOUS MAPPINGS - Load saved column mappings when reopening
+      // ========================================================================
+      // Convert saved mappings array into a lookup map for faster access
+      // This preserves user's previous configuration when editing the node
+      (node.columnMappings || []).forEach((m) => {
+        if (m.column) {
+          mappingMap[m.column] = {
+            value: m.value || "",
+            valueType: m.valueType || "msg", // Default to msg context variable
+            columnType: m.columnType || "",
+          };
+          savedMappings[m.column] = {
+            value: m.value || "",
+            valueType: m.valueType || "msg",
+            columnType: m.columnType || "",
+          };
+        }
+      });
+
+      /**
+       * FORMAT LABEL - Convert database column names to readable UI labels
+       *
+       * Transformations:
+       * - Remove 'usr_' prefix (custom field marker)
+       * - Replace underscores with spaces
+       * - Capitalize first letter of each word (title case)
+       *
+       * Example: 'usr_first_name' -> 'First Name'
+       *
+       * @param {string} name - Raw column name from database
+       * @returns {string} Formatted display label
+       */
+      function formatLabel(name) {
+        if (!name) return "";
+        return name
+          .replace(/^usr_/, "")
+          .replace(/_/g, " ")
+          .replace(/\b\w/g, (l) => l.toUpperCase());
+      }
+
+      /**
+       * VALIDATE BY TYPE - Perform runtime type validation on user inputs
+       *
+       * Validates literal values (valueType="value") against their column data type.
+       * Empty/optional values always pass validation.
+       *
+       * Supported type checks:
+       * - Numeric: int, float, decimal, numeric
+       * - Boolean: true/false or 1/0
+       * - Date/Time: ISO 8601 or Date constructor compatible
+       *
+       * @param {string} value - User input value
+       * @param {string} type - Column data type (e.g., 'integer', 'date', 'boolean')
+       * @param {string} name - Column name for error messages
+       * @returns {object} { valid: boolean, error?: string }
+       */
+      function validateByType(value, type, name) {
+        if (!value || value.trim() === "") {
+          return { valid: true }; // Empty is valid (optional field)
+        }
+
+        const typeStr = (type || "").toLowerCase();
+        const label = formatLabel(name);
+        const trimmedValue = value.trim();
+
+        // ====================================================================
+        // NUMBER VALIDATION - Check for valid numeric values
+        // ====================================================================
+        if (
+          typeStr.includes("number") ||
+          typeStr.includes("int") ||
+          typeStr.includes("float") ||
+          typeStr.includes("numeric") ||
+          typeStr.includes("decimal")
+        ) {
+          if (isNaN(Number(trimmedValue))) {
+            return { valid: false, error: `${label}: Must be a valid number` };
+          }
+        }
+
+        // ====================================================================
+        // BOOLEAN VALIDATION - Accept true/false and 1/0
+        // ====================================================================
+        if (typeStr.includes("bool")) {
+          const lowerValue = trimmedValue.toLowerCase();
+          if (!["true", "false", "1", "0"].includes(lowerValue)) {
+            return {
+              valid: false,
+              error: `${label}: Must be true, false, 1, or 0`,
+            };
+          }
+        }
+
+        // ====================================================================
+        // DATE/TIME VALIDATION - Check date parsing success
+        // ====================================================================
+        if (typeStr.includes("date") || typeStr.includes("time")) {
+          const date = new Date(trimmedValue);
+          if (isNaN(date.getTime())) {
+            return {
+              valid: false,
+              error: `${label}: Invalid date/time format`,
+            };
+          }
+        }
+
+        return { valid: true };
+      }
+
+      /**
+       * GET PLACEHOLDER - Provide context-aware input hints
+       *
+       * Shows appropriate examples based on the selected value source:
+       * - "value": Static literal value
+       * - "msg": Message context variable path
+       * - "flow": Flow context variable name
+       * - "global": Global context variable name
+       *
+       * @param {string} type - Value source type
+       * @returns {string} Placeholder text for input field
+       */
+      function getPlaceholder(type) {
+        switch (type) {
+          case "msg":
+            return "payload.property";
+          case "flow":
+            return "flowVariableName";
+          case "global":
+            return "globalVariableName";
+          default:
+            return "Enter value...";
+        }
+      }
+
+      /**
+       * GET INPUT TYPE - Determine HTML input type based on column data type
+       *
+       * Maps database column types to appropriate HTML5 input types:
+       * - datetime-local: timestamp, datetime columns
+       * - date: date-only columns
+       * - time: time-only columns
+       * - text: all other types and context variable references
+       *
+       * Note: msg/flow/global values are always text input regardless of column type,
+       * because they reference variables that will be resolved at runtime.
+       *
+       * @param {string} colType - Database column type
+       * @param {string} valueType - Source type ('value', 'msg', 'flow', 'global')
+       * @returns {string} HTML input type attribute value
+       */
+      function getInputType(colType, valueType) {
+        if (valueType !== "value") {
+          return "text"; // For msg/flow/global, always use text input
+        }
+
+        const typeStr = (colType || "").toLowerCase();
+        if (typeStr.includes("timestamp") || typeStr.includes("datetime")) {
+          return "datetime-local";
+        } else if (typeStr.includes("date")) {
+          return "date";
+        } else if (typeStr.includes("time")) {
+          return "time";
+        }
+        return "text";
+      }
+
+      /**
+       * UPDATE STATS - Refresh the mapped columns counter
+       *
+       * Counts non-empty mappings in the current mappingMap and updates
+       * the footer statistics display.
+       */
+      function updateStats() {
+        const total = Object.values(mappingMap).filter(
+          (v) => v.value && v.value.trim() !== "",
+        ).length;
+        $count.text(total);
+      }
+
+      $loadBtn.on("click", function (e) {
+        e.preventDefault();
+        /**
+         * FORCE REFRESH - Manual override of server-side table cache
+         *
+         * User clicks refresh button to bypass the 5-minute cache TTL
+         * and fetch the latest table list from the database.
+         */
+        loadTables(true); // Pass true to bypass cache
+      });
+
+      async function getRequestHeaders(tableId) {
+        const windowSize = 5000; // 5 seconds
+        const timestamp = Math.floor(Date.now() / windowSize);
+        const etag = crypto.randomUUID();
+
+        const message = `${timestamp}-${etag}`;
+
+        const encoder = new TextEncoder();
+        const keyData = encoder.encode(tableId);
+        const messageData = encoder.encode(message);
+
+        const cryptoKey = await crypto.subtle.importKey(
+          "raw",
+          keyData,
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign"],
+        );
+
+        const signatureBuffer = await crypto.subtle.sign(
+          "HMAC",
+          cryptoKey,
+          messageData,
+        );
+        const signature = Array.from(new Uint8Array(signatureBuffer))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+
+        return {
+          "dnt-fetch-latent": timestamp.toString(),
+          ETag: `W/"${etag}"`,
+          "dnt-fetch-vid": signature,
+        };
+      }
+
+      /**
+       * RENDER COLUMNS - Generate UI rows for each table column with mapping inputs
+       *
+       * Creates a tabular interface where users can:
+       * 1. View all columns in the selected table
+       * 2. Filter columns by name using the search box
+       * 3. Select value source (literal, msg property, flow/global variable)
+       * 4. Enter mapping value with validation feedback
+       *
+       * Each row includes:
+       * - Row number (visual index)
+       * - Column name (formatted label)
+       * - Column type (data type badge)
+       * - Source type dropdown (value/msg/flow/global)
+       * - Input field with context-aware validation
+       *
+       * @param {string} filter - Optional search text to filter visible columns
+       */
+      function renderColumns(filter = "") {
+        $columns.empty();
+        if (!currentColumns.length) {
+          $columns.html(
+            `<div style="text-align:center;padding:40px;color:#9ca3af;">${$collection.val() ? "No columns found" : "Select a table"}</div>`,
+          );
+          return;
+        }
+
+        $columns.append(
+          `<div class="table-header"><div>#</div><div>Column</div><div>Type</div><div>Source</div><div>Value</div></div>`,
+        );
+
+        currentColumns
+          .filter((c) => c.name.toLowerCase().includes(filter.toLowerCase()))
+          .forEach((col, i) => {
+            const state = mappingMap[col.name] ||
+              savedMappings[col.name] || { value: "", valueType: "msg" };
+
+            const inputType = getInputType(col.type, state.valueType);
+
+            const row = $(`
+            <div class="column-row-wrapper">
+              <div class="table-row" data-column="${col.name}">
+                <div class="row-number">${i + 1}</div>
+                <div class="column-name-cell">${formatLabel(col.name)}</div>
+                <div><span class="type-badge">${col.type || "text"}</span></div>
+                <div>
+                  <select class="column-value-type">
+                    <option value="value" ${state.valueType === "value" ? "selected" : ""}>value</option>
+                    <option value="msg" ${state.valueType === "msg" ? "selected" : ""}>msg.</option>
+                    <option value="flow" ${state.valueType === "flow" ? "selected" : ""}>flow.</option>
+                    <option value="global" ${state.valueType === "global" ? "selected" : ""}>global.</option>
+                  </select>
+                </div>
+                <div>
+                  <input 
+                    type="${inputType}" 
+                    class="column-value-input"
+                    value="${state.value || ""}"
+                    placeholder="${getPlaceholder(state.valueType)}"
+                  >
+                </div>
+              </div>
+              <div class="error-message" style="display:none;"></div>
+            </div>
+          `);
+
+            $columns.append(row);
+            const $valInput = row.find(".column-value-input");
+            const $typeSelect = row.find(".column-value-type");
+            const $errorMsg = row.find(".error-message");
+
+            /**
+             * SYNC - Real-time synchronization of column mapping state
+             *
+             * Triggered on every input/select change, this function:
+             * 1. Updates placeholder text based on value source type
+             * 2. Switches input type (date, time, datetime) for literal values
+             * 3. Validates input against column data type
+             * 4. Updates mappingMap with valid mappings or removes invalid ones
+             * 5. Updates the statistics counter
+             *
+             * Validation only applies to literal values (valueType="value").
+             * Context variables (msg/flow/global) are not validated.
+             */
+            function sync() {
+              const val = $valInput.val();
+              const type = $typeSelect.val();
+              const colName = col.name;
+              const colType = col.type;
+
+              // ================================================================
+              // UPDATE PLACEHOLDER - Show example based on value source type
+              // ================================================================
+              $valInput.attr("placeholder", getPlaceholder(type));
+
+              // ================================================================
+              // UPDATE INPUT TYPE - Switch between text/date/time/datetime
+              // ================================================================
+              if (type === "value") {
+                const newInputType = getInputType(colType, type);
+                if ($valInput.attr("type") !== newInputType) {
+                  const currentVal = $valInput.val();
+                  $valInput.attr("type", newInputType);
+                  $valInput.val(currentVal);
+                }
+              } else {
+                $valInput.attr("type", "text");
+              }
+
+              // ================================================================
+              // VALIDATE INPUT - Run type validation for literal values only
+              // ================================================================
+              let validation = { valid: true, error: "" };
+
+              // Only validate literal values
+              if (type === "value" && val && val.trim() !== "") {
+                validation = validateByType(val, colType, colName);
+              }
+
+              // ================================================================
+              // UPDATE MAPPING STATE - Save valid mapping or remove invalid one
+              // ================================================================
+              if (!validation.valid) {
+                $valInput.addClass("input-error");
+                $errorMsg.text(validation.error).show();
+                delete mappingMap[colName]; // Remove invalid mapping
+              } else {
+                $valInput.removeClass("input-error");
+                $errorMsg.hide();
+
+                // Save or remove mapping based on whether value is non-empty
+                if (val && val.trim() !== "") {
+                  mappingMap[colName] = {
+                    value: val.trim(),
+                    valueType: type,
+                    columnType: colType,
+                  };
+                } else {
+                  delete mappingMap[colName];
+                }
+              }
+
+              updateStats();
+            }
+
+            $valInput.on("input change", sync);
+            $typeSelect.on("change", sync);
+            sync();
+          });
+        updateStats();
+      }
+
+      /**
+       * LOAD TABLES - Fetch available tables from the backend
+       *
+       * Asynchronously retrieves the list of all tables accessible to the
+       * current user/flow. Populates the table selection dropdown and displays
+       * a count of available tables. Shows loading state while fetching.
+       *
+       * If a table was previously selected, automatically loads its columns.
+       */
+
+      /**
+       * LOAD TABLES - Fetch all available tables with optional cache bypass
+       *
+       * Retrieves complete list of tables and their column schemas from backend.
+       * Implements smart caching strategy:
+       * - Server caches results for 5 minutes (TABLE_CACHE_TTL)
+       * - forceRefresh parameter bypasses cache when clicked
+       * - Populates table dropdown and loads columns for previous selection
+       * - Shows loading spinner during network request
+       *
+       * The endpoint returns all tables with their complete column definitions,
+       * which are cached locally (allTablesCache) for instant access during rendering.
+       * Prevents concurrent requests using isLoading guard.
+       *
+       * Response format: { tables: [{ tableName: "users", columns: [...] }, ...] }
+       *
+       * @param {boolean} forceRefresh - If true, bypasses server cache (default: false)
+       */
+      async function loadTables(forceRefresh = false) {
+         const headers = await getRequestHeaders(node.id);
+
+        if (isLoading) return;
+        isLoading = true;
+        $loadBtn
+          .prop("disabled", true)
+          .html('<i class="fa fa-spinner fa-spin"></i>');
+
+        // ====================================================================
+        // BUILD ENDPOINT URL - Add refresh query parameter if forcing refresh
+        // ====================================================================
+        const url = forceRefresh
+          ? `insert-data/getAllTablesWithColumns/${node.id}?refresh=true`
+          : `insert-data/getAllTablesWithColumns/${node.id}`;
+
+        fetch(url, {
+          cache: 'no-cache',
+          headers: {
+                ...headers, 
+                'Content-Type': 'application/json'
+            }
+        })
+          .then((r) => r.json())
+          .then((data) => {
+            const tables = data.tables || [];
+
+            // ============================================================
+            // UPDATE LOCAL CACHE - Store columns by table name for O(1) lookup
+            // ============================================================
+            // When user selects a table later, columns are instantly available
+            // without requiring an additional API call
+            allTablesCache = {};
+            $collection.html('<option value="">Select a table</option>');
+
+            tables.forEach((t) => {
+              // Store columns keyed by table name for rapid access
+              allTablesCache[t.tableName] = t.columns || [];
+              $collection.append(
+                `<option value="${t.tableName}" ${t.tableName === node.collection ? "selected" : ""}>
+                            ${formatLabel(t.tableName)}
+                        </option>`,
+              );
+            });
+
+            // ============================================================
+            // RESTORE PREVIOUS STATE - Load columns for previously selected table
+            // ============================================================
+            // After refreshing the dropdown, reselect the previous table
+            // and trigger column loading to restore user's previous configuration
+            if (node.collection) {
+              loadColumns(node.collection);
+            }
+
+            // Display success message with table count
+            if (
+              data.message &&
+              data.message.includes("null") &&
+              data.message.includes("connection")
+            ) {
+              $status.html(
+                '<span style="color:darkgreen">Deploy workflow first to load tables.</span>',
+              );
+            } else {
+              $status.html(
+                `<i class="fa fa-check" style="color:green"></i> Found ${tables.length} tables`,
+              );
+            }
+            // $status.html(
+            //   `<i class="fa fa-check" style="color:green"></i> Found ${tables.length} tables`,
+            // );
+          })
+          .catch((err) => {
+            console.log(err);
+            $status.html(
+              '<span style="color:red">Failed to load tables</span>',
+            );
+            setButtonsState(false);
+            if (
+              error.message &&
+              error.message.includes("null") &&
+              error.message.includes("connection")
+            ) {
+              $status.html(
+                '<span style="color:darkgreen">Note: Deploy node to load tables</span>',
+              );
+            } else {
+              $status.html(
+                '<span style="color:red">Failed to load tables</span>',
+              );
+            }
+          })
+          .finally(() => {
+            isLoading = false;
+            $loadBtn
+              .prop("disabled", false)
+              .html('<i class="fa fa-refresh"></i>');
+          });
+      }
+
+      /**
+       * LOAD COLUMNS - Get column definitions from local cache
+       *
+       * Retrieves column metadata for the selected table from allTablesCache.
+       * The cache is populated during loadTables(), so this is an instant O(1) lookup
+       * with no additional server requests required.
+       *
+       * Renders the column mapping UI using renderColumns() which displays
+       * all columns with input fields for mapping values.
+       *
+       * @param {string} name - Table name to load columns for
+       */
+      function loadColumns(name) {
+        if (!name) return;
+
+        $columns.html(
+          '<div style="text-align:center;padding:40px;color:#9ca3af;"><i class="fa fa-spinner fa-spin"></i> Loading...</div>',
+        );
+
+        setTimeout(() => {
+          currentColumns = allTablesCache[name] || [];
+
+          renderColumns($search.val());
+        }, 100);
+      }
+
+      // ========================================================================
+      // EVENT HANDLERS - Wire up UI interactions
+      // ========================================================================
+
+      /**
+       * TABLE SELECTION CHANGE - Handle when user selects a different table
+       *
+       * Flow:
+       * 1. Detect if user manually changed the table (vs. programmatic restore)
+       * 2. If changed, clear previous column mappings (avoid stale mappings)
+       * 3. Store current selection to detect changes on next interaction
+       * 4. Load columns for newly selected table
+       * 5. Clear columns list if table is deselected
+       *
+       * Uses data attribute 'previous-collection' to distinguish between:
+       * - First load (undefined → no reset needed)
+       * - Manual change (previous !== current → reset mappings)
+       * - Reload same table (previous === current → preserve mappings)
+       */
+      $collection.on("change", function () {
+        const val = $(this).val();
+        const previousCollection = $collection.data("previous-collection");
+
+        // Only reset mappings if user manually changed the table selection
+        if (previousCollection !== undefined && val !== previousCollection) {
+          mappingMap = {};
+          savedMappings = {};
+          updateStats();
+        }
+
+        // Store current value for next comparison
+        $collection.data("previous-collection", val);
+
+        if (val) {
+          loadColumns(val);
+        } else {
+          currentColumns = [];
+          renderColumns();
+        }
+      });
+      /**
+       * COLUMN SEARCH INPUT - Real-time filtering of visible columns
+       *
+       * As user types in the search box, re-render the column list
+       * showing only columns matching the search text.
+       */
+      $search.on("input", function () {
+        renderColumns($(this).val());
+      });
+
+      /**
+       * REFRESH BUTTON CLICK - Reload table list from backend
+       */
+      /**
+       * GET MAPPINGS - Convert mappingMap to serializable array format
+       *
+       * Called during node save (oneditsave), this function transforms the
+       * internal mappingMap object into an array of column mapping objects
+       * that can be stored in the node configuration.
+       *
+       * @returns {array} Array of { column, value, valueType, columnType }
+       */
+      node._getMappings = () =>
+        Object.entries(mappingMap).map(([k, v]) => ({
+          column: k,
+          value: v.value.trim(),
+          valueType: v.valueType,
+          columnType: v.columnType,
+        }));
+
+      // Initialize the editor by loading available tables
+      loadTables();
+    },
+
+    /**
+     * EDITOR SAVE - Called when user closes the editor dialog
+     *
+     * Persists the current column mappings to the node configuration
+     * so they are restored when the editor is reopened.
+     * The _getMappings helper transforms the internal mappingMap structure
+     * into a serializable array format suitable for Node-RED storage.
+     */
+    oneditsave: function () {
+      this.columnMappings = this._getMappings ? this._getMappings() : [];
+    },
+
+    /**
+     * EDITOR CANCEL - Called when user cancels/closes the editor without saving
+     *
+     * Cleans up temporary helper functions to prevent memory leaks.
+     * Node-RED automatically restores columnMappings to the last saved state,
+     * so cancelled changes are already discarded by the framework.
+     */
+    oneditcancel: function () {
+      // Explicitly clear the helper function to prevent memory leaks
+      delete this._getMappings;
+      delete this.columnMappings;
+
+      // Note: Node-RED automatically restores this.columnMappings to the
+      // last saved state, so cancelled changes are already discarded
+    },
+  });
+</script>
+
+<script type="text/html" data-template-name="insert-data">
+  <!-- 
+    =========================================================================
+    INSERT-DATA NODE EDITOR UI TEMPLATE
+    =========================================================================
+    
+    This HTML template defines the visual appearance of the node editor dialog.
+    It includes:
+    - Table/Collection selection dropdown
+    - Column search/filter input
+    - Interactive column mapping table with type validation
+    - Statistics footer showing mapped columns count
+    
+    CSS Styling handles:
+    - Responsive grid layout for the column table
+    - Sticky header for scrollable content
+    - Type badges, error messages, and visual feedback
+    - Touch-friendly input controls
+  -->
+
+  <style>
+    /**
+     * MAIN CONTAINER SIZING
+     * Ensures the editor tray is wide enough to display the column table nicely
+     */
+    .red-ui-tray:has(.table-container) {
+      min-width: 850px !important;
+    }
+
+    /**
+     * TABLE LAYOUT - CSS Grid for responsive column arrangement
+     * 5 columns: # | Column | Type | Source | Value
+     */
+    .table-header,
+    .table-row {
+      display: grid;
+      grid-template-columns: 45px 220px 100px 110px 1fr;
+      gap: 15px;
+      align-items: center;
+      padding: 10px 15px;
+    }
+
+    /**
+     * CONTAINER STYLING
+     * Scrollable container with border and rounded corners
+     */
+    .table-container {
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      max-height: 450px;
+      overflow-y: auto;
+      background: #fff;
+      margin-top: 10px;
+    }
+
+    /**
+     * TABLE HEADER STYLING
+     * Sticky header that stays visible while scrolling
+     * Gray background with uppercase text for distinction
+     */
+    .table-header {
+      background: #f9fafb;
+      font-size: 11px;
+      font-weight: 700;
+      color: #6b7280;
+      text-transform: uppercase;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      border-bottom: 2px solid #e5e7eb;
+    }
+
+    /**
+     * INPUT CONTROLS - Dropdowns and text inputs
+     * Full width, consistent height and styling
+     */
+    .column-value-type,
+    .column-value-input {
+      width: 100% !important;
+      height: 32px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+      padding: 0 8px;
+      font-size: 13px;
+    }
+
+    /**
+     * ROW NUMBER BADGE
+     * Gradient background with white text for visual pop
+     */
+    .row-number {
+      width: 24px;
+      height: 24px;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: bold;
+    }
+
+    /**
+     * SEARCH INPUT STYLING
+     * Left padding for search icon positioning
+     */
+    #column-search {
+      padding-left: 2rem;
+    }
+
+    /**
+     * TYPE BADGE - Column data type indicator
+     * Purple theme for visibility
+     */
+    .type-badge {
+      padding: 4px 10px;
+      background: #f3e8ff;
+      color: #7e22ce;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: bold;
+    }
+
+    /**
+     * SEARCH WRAPPER - Relative positioning for search icon overlay
+     */
+    .search-wrapper {
+      position: relative;
+      margin: 15px 0 10px 0;
+    }
+    .search-wrapper input {
+      width: 100%;
+      padding: 8px 10px 8px 35px;
+      border: 1px solid #d1d5db;
+      border-radius: 6px;
+    }
+    .search-wrapper .fa-search {
+      position: absolute;
+      left: 12px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #9ca3af;
+    }
+
+    /**
+     * ERROR MESSAGE STYLING
+     * Light red background with left border accent
+     */
+    .error-message {
+      font-size: 11px;
+      color: #dc2626;
+      font-weight: 500;
+      padding: 6px 8px;
+      background: #fef2f2;
+      border-radius: 4px;
+      border-left: 3px solid #dc2626;
+      margin: 4px 15px 8px 18px;
+    }
+
+    /**
+     * FOOTER STATISTICS
+     * Blue theme showing mapping count and hint
+     */
+    .footer-stats {
+      margin-top: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #f0f9ff;
+      padding: 12px 16px;
+      border-radius: 8px;
+      border: 1px solid #bae6fd;
+    }
+  </style>
+
+  <!-- 
+    =========================================================================
+    FORM FIELDS - Node configuration UI elements
+    =========================================================================
+    
+    These fields define the basic configuration for the insert-data node:
+    1. Name: Canvas label for node identification
+    2. Table: Selection of target database collection (required)
+    3. Refresh: Button to reload available tables from database
+    4. Status: Real-time feedback (loading, success, error messages)
+    5. Search: Column filter for finding columns in large tables
+    6. Column Table: Dynamic UI for mapping columns to values
+    7. Footer: Statistics showing mapping count
+  -->
+
+  <!-- Node Display Name Input -->
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name" placeholder="Insert Data Node" />
+  </div>
+
+  <!-- Table/Collection Selection and Refresh Button -->
+  <div class="form-row">
+    <label for="node-input-collection"><i class="fa fa-table"></i> Table</label>
+    <select id="node-input-collection" style="width: calc(70% - 8px);"></select>
+    <button id="load-collections-btn" class="red-ui-button" type="button">
+      <i class="fa fa-refresh"></i>
+    </button>
+  </div>
+
+  <!-- Status Message - Displays loading state or table count -->
+  <div class="form-row">
+    <span id="collection-status" style="font-size: 0.9em;"></span>
+  </div>
+
+  <!-- Column Search Filter -->
+  <div class="search-wrapper">
+    <input type="text" id="column-search" placeholder="Search columns..." />
+    <i class="fa fa-search"></i>
+  </div>
+
+  <!-- Column Mapping Table - Dynamically populated by JavaScript -->
+  <div class="table-container" id="columns-container"></div>
+
+  <!-- Footer Statistics - Shows mapping count and helpful hint -->
+  <div class="footer-stats">
+    <div><strong>Mapped Columns:</strong> <span id="column-count">0</span></div>
+    <div class="hint">💡 Use <b>msg.</b> for incoming message properties</div>
+  </div>
+</script>
+
+<!-- Node Help Content -->
+<script type="text/markdown" data-help-name="insert-data">
+  ### Insert Data Node
+
+  This node inserts new records into a selected database table with flexible value mapping and type validation.
+
+  **⚠️ Setup Requirement**
+
+  - **First-time Use**: After dragging this node onto the canvas, you **must click Deploy** to establish the database connection.
+  - **Configuration**: Once deployed, open the node settings. The table list and column schemas are fetched in real-time from your active database connection.
+
+  **Features**
+
+  - **Flexible Value Mapping**: Map table columns to static values, message properties, or context variables
+  - **Type Validation**: Automatic validation of numeric, boolean, and date/time values before insertion
+  - **Multiple Value Sources**: Support for literal values, msg properties, flow variables, and global variables
+  - **Column Search**: Quickly find columns in large tables using the search filter
+  - **Real-time Feedback**: Instant validation with error highlighting for invalid values
+
+  **Outputs**
+
+  1. **Success** – Message passed through after successful insert
+  2. **Error** – Triggered if insertion fails (validation or database error)
+
+  **Configuration**
+
+  - **Name**: Optional node label for canvas identification
+  - **Table**: Database collection/table to insert records into (required)
+  - **Column Mappings**: Define what value each column receives
+
+  **Column Mapping**
+
+  Each mapped column requires:
+
+  - **Source Type**: Where the value comes from
+    - **value** – Static literal value
+    - **msg.** – Property from incoming message (e.g., `msg.payload.name`)
+    - **flow.** – Flow context variable (e.g., `myFlowVar`)
+    - **global.** – Global context variable (e.g., `myGlobalVar`)
+
+  - **Value** – The actual value or reference
+    - For **value**: Enter the static data directly
+    - For **msg/flow/global**: Enter the variable name or property path
+
+  **Value Types & Validation**
+
+  The node automatically validates data types for literal values:
+
+  - **Numeric Fields** (int, float, decimal, numeric)
+    - Accepts valid numbers: `42`, `3.14`, `-100`
+
+  - **Boolean Fields** (bool)
+    - Accepts: `true`, `false`, `1`, `0`
+
+  - **Date/Time Fields** (date, datetime, timestamp, time)
+    - Accepts ISO 8601 format: `2024-02-08`, `2024-02-08T15:30:00`
+
+  - **Text Fields**
+    - Accepts any string value
+
+  **Usage Examples**
+
+  **Example 1: Static Values**
+
+  ```
+  Table: users
+  Mappings:
+    - first_name: value → "Test"
+    - last_name: value → "User"
+    - age: value → 30
+  ```
+
+  **Example 2: Message Properties**
+
+  ```
+  Table: orders
+  Mappings:
+    - product_id: msg. → payload.productId
+    - quantity: msg. → payload.qty
+    - order_date: value → 2024-02-08
+  ```
+
+  **Example 3: Mixed Sources**
+
+  ```
+  Table: transactions
+  Mappings:
+    - amount: msg. → payload.amount
+    - currency: global. → defaultCurrency
+    - timestamp: value → 2024-02-08T15:30:00
+    - status: flow. → transactionStatus
+  ```
+
+  **Tips**
+
+  - **Search**: Use the search box to quickly filter columns in tables with many fields
+  - **Optional Fields**: Leave a column unmapped to use its default value
+  - **Validation**: Red error messages indicate invalid values that won't be inserted
+  - **Refresh**: Click the refresh button to reload available tables if new tables are created
+  - **Context Variables**: Use flow/global variables for values that change based on workflow state
+</script>

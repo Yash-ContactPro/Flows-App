@@ -1,0 +1,4 @@
+window.APP_CONFIG = {
+  VITE_BACKEND_URL: "",
+  VITE_INTERNAL_API_KEY: "4ee13d35e9ff4be15db672bec65e1754e6b523de16253f7652deaf4e9aafde6e"
+};

@@ -1,0 +1,66 @@
+<script src="resources/sinch-flows-kit/sinch-dashboard-config.js"></script>
+
+<script type="text/javascript">
+	RED.nodes.registerType("sinch-received-message", {
+		category: "Sinch Messaging",
+		color: "#FFBE3C",
+		defaults: {
+			name: { value: "" },
+			projectId: { value: "", required: true },
+			region: { value: "", required: true },
+			keyId: { value: "", required: true },
+			appId: { value: "", required: true },
+		},
+		credentials: {
+			keySecret: { type: "password" }
+		},
+		inputs: 0,
+		outputs: 2,
+		outputLabels: ["Bot Flow", "Agent Flow"],
+		icon: "icons/received-message_icon.svg",
+		paletteLabel: function () {
+			return this._("node-label") || "Receive Message";
+		},
+		label: function () {
+			return this.name || this._("node-label") || "Receive Message";
+		},
+		oneditprepare() {
+			SinchDashboardEditor.initConfigProfilesAndApps(this);
+		},
+		oneditsave() {
+			return SinchDashboardEditor.save(this);
+		}
+	});
+</script>
+
+<script type="text/html" data-template-name="sinch-received-message">
+	<div class="form-row">
+		<label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+		<div style="display: inline-block; width: calc(100% - 115px)"><input type="text" id="node-input-name"></div>
+	</div>
+
+	<div class="form-row">
+		<label for="select-config-profile"><i class="fa fa-cog"></i> Config Profile</label>
+		<select id="select-config-profile" style="width: 70%; min-width: 200px;" disabled>
+			<option value="">Select a config profile</option>
+		</select>
+	</div>
+
+	<div class="form-row" style="display:none">
+		<input type="password" id="node-input-keySecret">
+	</div>
+
+	<div class="form-row">
+		<label for="select-app"><i class="fa fa-list-ul"></i> ConvAPI App</label>
+		<select id="select-app" style="width: 70%; min-width: 200px;" disabled>
+			<option value="">Select an app</option>
+		</select>
+	</div>
+
+	<style>
+		.form-row label {
+			width: 110px !important;
+		}
+	</style>
+
+</script>

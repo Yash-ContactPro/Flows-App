@@ -1,0 +1,63 @@
+# -----------------------
+# Node.js
+# -----------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# -----------------------
+# Node-RED
+# -----------------------
+.flow.json
+.flow_cred.json
+*.cred.json
+*.cred
+*.flows.json
+*.flows_cred.json
+.context/
+lib/context/
+.nodes/
+.settings.js
+
+# -----------------------
+# Build / dist (if any)
+# -----------------------
+dist/
+build/
+coverage/
+
+# -----------------------
+# Environment
+# -----------------------
+.env
+.env.*
+!.env.example
+
+# -----------------------
+# IDE / Editor
+# -----------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*.bak
+*.tmp
+
+# -----------------------
+# OS
+# -----------------------
+.DS_Store
+Thumbs.db
+
+# -----------------------
+# Logs
+# -----------------------
+logs/
+*.log
+*.out
+*.err

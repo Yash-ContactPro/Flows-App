@@ -1,0 +1,45 @@
+<script type="text/html" data-help-name="sinch-send">
+  <p>
+    Sends a message or template using the Conversation API.
+  </p>
+  <h4>Configuration</h4>
+    <ol>
+      <li>Configure or select a Conversation API configuration.</li>
+      <li>
+        <strong>Post-Send Action</strong> - Select what occurs after this message is delivered:
+        <ul>
+          <li><strong>None: </strong>The message is sent and then the flow continues.</li>
+          <li><strong>Wait for User Response: </strong>Pause the flow until a response is received from the user.</li>
+          <li><strong>Terminate Session: </strong>Terminate the Redis session only.</li>
+          <li><strong>End Conversation: </strong>Terminate the Redis session and close the conversation.</li>
+        </ul>
+      </li>
+    </ol>
+  <h3>Input</h3>
+  <dl class="message-properties">
+    <dt>message <span class="property-type">object</span></dt>
+    <dd>Message content to be sent.</dd>
+    <dt>templateId <span class="property-type">string</span></dt>
+    <dd>Can be used instead of <code>message</code> to send a message. This will be set if a Template node is configured and placed upstream in the flow.</dd>
+    <dt>contact <span class="property-type">object</span></dt>
+    <dd>Will be automatically set if a Start Conversation node is connected upstream.</dd>
+  </dl>
+  <h4>Contact Example</h4>
+  <pre>
+  contact: {
+    channelIdentities: [
+      {
+        channel: "WHATSAPP",
+        identity: "123456123",
+      },
+      {
+        channel: "SMS",
+        identity: "123456123",
+      }
+    ]
+  }
+  </pre>
+  <p>
+    <strong>Note:</strong> If both <code>msg.message</code> and <code>msg.templateId</code> is provided, <code>msg.message</code> will be used and sent.
+  </p>
+</script>

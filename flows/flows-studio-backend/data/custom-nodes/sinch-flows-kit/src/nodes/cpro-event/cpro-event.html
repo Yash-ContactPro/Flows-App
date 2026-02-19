@@ -1,0 +1,35 @@
+<script type="text/javascript">
+    RED.nodes.registerType('cpro-event', {
+        category: 'Contact Pro',
+        color: '#EA7D82',
+        defaults: {
+            name: { value: "" },
+            cProConfig: { value: "", type: "cpro-config", required: true }
+        },
+        inputs: 0,
+        outputs: 1,
+        icon: "font-awesome/fa-bolt",
+        label: function () {
+            return this.name || "CPro Event";
+        },
+        paletteLabel: function () {
+            return "CPro Event";
+        },
+    });
+</script>
+
+<script type="text/html" data-template-name="cpro-event">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-cProConfig"><i class="fa fa-cog"></i> Config</label>
+        <input type="text" id="node-input-cProConfig">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="cpro-event">
+    <p>Receive messages from a ContactPro queue</p>
+</script>

@@ -1,0 +1,7 @@
+div#red-ui-header {
+    background: #FFFFFF !important;
+    color: #000;
+    span.red-ui-header-logo {
+    font-weight: 600;
+}
+}

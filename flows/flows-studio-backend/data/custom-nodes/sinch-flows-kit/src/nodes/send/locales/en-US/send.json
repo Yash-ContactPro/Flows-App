@@ -1,0 +1,20 @@
+{
+    "node-label": "Send Message",
+    "name": "Name",
+    "conversation-api-config": "Config",
+    "wait-for-response": "Wait for response",
+    "end-redis-session": "End Session",
+    "post-send-action": "Post-Send Action",
+    "none": "None",
+    "none-tooltip": "Do nothing! Send, and proceed to the next step in the flow.",
+    "wait-for-user-response": "Wait for user response",
+    "wait-for-user-response-tooltip": "Pause the flow until a response is received from the user.",
+    "terminate-session": "Terminate session",
+    "terminate-session-tooltip": "Terminate the Redis session only.",
+    "end-conversation": "End conversation",
+    "end-conversation-tooltip": "Terminate the Redis session and close the conversation.",
+    "stage-one-time": "Stage One Time",
+    "stage-one-message": "Stage One Message",
+    "stage-two-time": "Stage Two Time",
+    "stage-two-message": "Stage Two Message"
+}

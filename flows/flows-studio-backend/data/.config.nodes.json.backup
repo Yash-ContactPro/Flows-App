@@ -1,0 +1,610 @@
+{
+    "node-red": {
+        "name": "node-red",
+        "version": "4.1.5",
+        "local": false,
+        "user": false,
+        "nodes": {
+            "junction": {
+                "name": "junction",
+                "types": [
+                    "junction"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/05-junction.js"
+            },
+            "inject": {
+                "name": "inject",
+                "types": [
+                    "inject"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/20-inject.js"
+            },
+            "debug": {
+                "name": "debug",
+                "types": [
+                    "debug"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/21-debug.js"
+            },
+            "complete": {
+                "name": "complete",
+                "types": [
+                    "complete"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/24-complete.js"
+            },
+            "catch": {
+                "name": "catch",
+                "types": [
+                    "catch"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/25-catch.js"
+            },
+            "status": {
+                "name": "status",
+                "types": [
+                    "status"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/25-status.js"
+            },
+            "link": {
+                "name": "link",
+                "types": [
+                    "link in",
+                    "link out",
+                    "link call"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/60-link.js"
+            },
+            "comment": {
+                "name": "comment",
+                "types": [
+                    "comment"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/90-comment.js"
+            },
+            "global-config": {
+                "name": "global-config",
+                "types": [
+                    "global-config"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/91-global-config.js"
+            },
+            "unknown": {
+                "name": "unknown",
+                "types": [
+                    "unknown"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/common/98-unknown.js"
+            },
+            "function": {
+                "name": "function",
+                "types": [
+                    "function"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/10-function.js"
+            },
+            "switch": {
+                "name": "switch",
+                "types": [
+                    "switch"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/10-switch.js"
+            },
+            "change": {
+                "name": "change",
+                "types": [
+                    "change"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/15-change.js"
+            },
+            "range": {
+                "name": "range",
+                "types": [
+                    "range"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/16-range.js"
+            },
+            "template": {
+                "name": "template",
+                "types": [
+                    "template"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/80-template.js"
+            },
+            "delay": {
+                "name": "delay",
+                "types": [
+                    "delay"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/89-delay.js"
+            },
+            "trigger": {
+                "name": "trigger",
+                "types": [
+                    "trigger"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/89-trigger.js"
+            },
+            "exec": {
+                "name": "exec",
+                "types": [
+                    "exec"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/90-exec.js"
+            },
+            "rbe": {
+                "name": "rbe",
+                "types": [
+                    "rbe"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/function/rbe.js"
+            },
+            "tls": {
+                "name": "tls",
+                "types": [
+                    "tls-config"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/05-tls.js"
+            },
+            "httpproxy": {
+                "name": "httpproxy",
+                "types": [
+                    "http proxy"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/06-httpproxy.js"
+            },
+            "mqtt": {
+                "name": "mqtt",
+                "types": [
+                    "mqtt in",
+                    "mqtt out",
+                    "mqtt-broker"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/10-mqtt.js"
+            },
+            "httpin": {
+                "name": "httpin",
+                "types": [
+                    "http in",
+                    "http response"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/21-httpin.js"
+            },
+            "httprequest": {
+                "name": "httprequest",
+                "types": [
+                    "http request"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/21-httprequest.js"
+            },
+            "websocket": {
+                "name": "websocket",
+                "types": [
+                    "websocket in",
+                    "websocket out",
+                    "websocket-listener",
+                    "websocket-client"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/22-websocket.js"
+            },
+            "tcpin": {
+                "name": "tcpin",
+                "types": [
+                    "tcp in",
+                    "tcp out",
+                    "tcp request"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/31-tcpin.js"
+            },
+            "udp": {
+                "name": "udp",
+                "types": [
+                    "udp in",
+                    "udp out"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/network/32-udp.js"
+            },
+            "CSV": {
+                "name": "CSV",
+                "types": [
+                    "csv"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/parsers/70-CSV.js"
+            },
+            "HTML": {
+                "name": "HTML",
+                "types": [
+                    "html"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/parsers/70-HTML.js"
+            },
+            "JSON": {
+                "name": "JSON",
+                "types": [
+                    "json"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/parsers/70-JSON.js"
+            },
+            "XML": {
+                "name": "XML",
+                "types": [
+                    "xml"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/parsers/70-XML.js"
+            },
+            "YAML": {
+                "name": "YAML",
+                "types": [
+                    "yaml"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/parsers/70-YAML.js"
+            },
+            "split": {
+                "name": "split",
+                "types": [
+                    "split",
+                    "join"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/sequence/17-split.js"
+            },
+            "sort": {
+                "name": "sort",
+                "types": [
+                    "sort"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/sequence/18-sort.js"
+            },
+            "batch": {
+                "name": "batch",
+                "types": [
+                    "batch"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/sequence/19-batch.js"
+            },
+            "file": {
+                "name": "file",
+                "types": [
+                    "file",
+                    "file in"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/storage/10-file.js"
+            },
+            "watch": {
+                "name": "watch",
+                "types": [
+                    "watch"
+                ],
+                "enabled": true,
+                "local": false,
+                "user": false,
+                "module": "node-red",
+                "file": "/app/node_modules/@node-red/nodes/core/storage/23-watch.js"
+            }
+        }
+    },
+    "sinch-flows-kit": {
+        "name": "sinch-flows-kit",
+        "version": "1.0.0",
+        "local": true,
+        "user": true,
+        "nodes": {
+            "sinch-received-message": {
+                "name": "sinch-received-message",
+                "types": [
+                    "sinch-received-message"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/received-message/received-message.js"
+            },
+            "sinch-message": {
+                "name": "sinch-message",
+                "types": [
+                    "sinch-message"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/message/message.js"
+            },
+            "sinch-send": {
+                "name": "sinch-send",
+                "types": [
+                    "sinch-send"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/send/send.js"
+            },
+            "sinch-events": {
+                "name": "sinch-events",
+                "types": [
+                    "sinch-events"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/events/events.js"
+            },
+            "sinch-start-conversation": {
+                "name": "sinch-start-conversation",
+                "types": [
+                    "sinch-start-conversation"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/start-conversation/start-conversation.js"
+            },
+            "sinch-template": {
+                "name": "sinch-template",
+                "types": [
+                    "sinch-template"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/template/template.js"
+            },
+            "sinch-api": {
+                "name": "sinch-api",
+                "types": [],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/apis/index.js"
+            },
+            "sinch-get-attribute": {
+                "name": "sinch-get-attribute",
+                "types": [
+                    "sinch-get-attribute"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/get-attribute/get-attribute.js"
+            },
+            "sinch-set-attribute": {
+                "name": "sinch-set-attribute",
+                "types": [
+                    "sinch-set-attribute"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/set-attribute/set-attribute.js"
+            },
+            "sinch-channel-router": {
+                "name": "sinch-channel-router",
+                "types": [
+                    "sinch-channel-router"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/channel-router/channel-router.js"
+            },
+            "cpro-config": {
+                "name": "cpro-config",
+                "types": [
+                    "cpro-config"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/configuration-nodes/cpro/cpro-config.js"
+            },
+            "cpro-forward": {
+                "name": "cpro-forward",
+                "types": [
+                    "cpro-forward"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/cpro-forward/cpro-forward.js"
+            },
+            "cpro-receive": {
+                "name": "cpro-receive",
+                "types": [
+                    "cpro-receive"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/cpro-receive/cpro-receive.js"
+            },
+            "cpro-event": {
+                "name": "cpro-event",
+                "types": [
+                    "cpro-event"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/cpro-event/cpro-event.js"
+            },
+            "insert-data": {
+                "name": "insert-data",
+                "types": [
+                    "insert-data"
+                ],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/insert-data/insert-data.js"
+            },
+            "retrieve-data": {
+                "name": "retrieve-data",
+                "types": [],
+                "enabled": true,
+                "local": true,
+                "user": false,
+                "module": "sinch-flows-kit",
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/retrive-data/retrieve-data.js"
+            }
+        }
+    }
+}

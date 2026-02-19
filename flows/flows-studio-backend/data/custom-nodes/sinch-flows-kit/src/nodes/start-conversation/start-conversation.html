@@ -1,0 +1,220 @@
+<script type="text/javascript">
+	const validateChannelIdentities = (channelIdentities) => {
+		if (!channelIdentities || channelIdentities.length < 1) {
+			return false;
+		}
+
+		return channelIdentities.every((channelIdentity) => {
+			const { channel, identity } = channelIdentity;
+			return (
+				channel &&
+				channel !== "" &&
+				identity !== undefined &&
+				identity !== null &&
+				identity !== ""
+			);
+		});
+	};
+
+	RED.nodes.registerType("sinch-start-conversation", {
+		category: "Sinch Messaging",
+		color: "#FFBE3C",
+		defaults: {
+			name: { value: "" },
+			variables: {
+				value: "",
+				validate: function (value) {
+					return value.length < 500;
+				},
+			},
+			channelIdentities: {
+				value: [{ channel: "SMS", identity: "", identityType: "str" }],
+				validate: function (value) {
+					return validateChannelIdentities(value);
+				},
+			},
+		},
+		inputs: 1,
+		outputs: 1,
+		icon: "font-awesome/paper-plane",
+		paletteLabel: function () {
+			return this._("node-label") || "Start conversation";
+		},
+		label: function () {
+			return this.name || this._("node-label") || "Start conversation";
+		},
+		oneditprepare: oneditprepare,
+		oneditsave: oneditsave,
+	});
+
+	function oneditprepare() {
+		const node = this;
+		let availableChannels = [];
+
+		// Fetch available channels from API
+		$.ajax({
+			url: '/sinch-conversation-api/channels',
+			method: 'GET',
+			success: function (data) {
+				availableChannels = data.channels || [
+					"SMS", "WHATSAPP", "VIBER", "VIBERBM",
+					"MESSENGER", "RCS", "KAKAOTALK", "MMS",
+					"INSTAGRAM", "KAKAOTALKCHAT", "LINE",
+					"WECHAT", "TELEGRAM"
+				];
+				initializeChannelList();
+			},
+			error: function () {
+				availableChannels = [
+					"SMS", "WHATSAPP", "VIBER", "VIBERBM",
+					"MESSENGER", "RCS", "KAKAOTALK", "MMS",
+					"INSTAGRAM", "KAKAOTALKCHAT", "LINE",
+					"WECHAT", "TELEGRAM"
+				];
+				initializeChannelList();
+			}
+		});
+
+		$("#node-input-variables")
+			.typedInput({
+				types: ["json"],
+				default: "json",
+			})
+			.typedInput("width", "100%");
+
+		function initializeChannelList() {
+			$("#node-config-input-channelIdentities-container")
+				.css("min-height", "200px")
+				.css("min-width", "250px")
+				.editableList({
+					addButton: false,
+					addItem: function (container, i, data) {
+						container.css({
+							overflow: "hidden",
+							whiteSpace: "nowrap",
+						});
+
+						const channel = data.channel || "";
+						const identity = data.identity || "";
+						const identityType = data.identityType || "str";
+
+						const row = $('<div/>').appendTo(container);
+
+						// Channel select dropdown
+						const channelSelect = $('<select/>').css({
+							width: '45%',
+							marginRight: '10px'
+						});
+
+						channelSelect.append('<option value="">Select channel</option>');
+
+						availableChannels.forEach(function (ch) {
+							const option = $('<option/>').val(ch).text(ch);
+							if (ch === channel) {
+								option.attr('selected', 'selected');
+							}
+							channelSelect.append(option);
+						});
+
+						channelSelect.appendTo(row);
+
+						// Identity typed input
+						const identityInput = $('<input type="text"/>').css({
+							width: '50%'
+						}).appendTo(row);
+
+						identityInput.typedInput({
+							types: ['str', 'msg', 'flow', 'global'],
+							default: 'str'
+						});
+
+						identityInput.typedInput('type', identityType);
+						identityInput.typedInput('value', identity);
+
+						// Store reference for retrieval (not serialized)
+						container.data('channelSelect', channelSelect);
+						container.data('identityInput', identityInput);
+					},
+					removable: true,
+					buttons: [
+						{
+							label: "Add fallback channel",
+							icon: "fa fa-plus",
+							click: function () {
+								$("#node-config-input-channelIdentities-container").editableList(
+									"addItem",
+									{ channel: "", identity: "", identityType: "str" }
+								);
+							},
+						},
+					],
+				});
+
+			// Add existing channel identities
+			if (node.channelIdentities && node.channelIdentities.length > 0) {
+				node.channelIdentities.forEach(function (item) {
+					$("#node-config-input-channelIdentities-container").editableList(
+						"addItem",
+						{
+							channel: item.channel,
+							identity: item.identity,
+							identityType: item.identityType || "str"
+						}
+					);
+				});
+			}
+		}
+	}
+
+	function oneditsave() {
+		const node = this;
+		const newChannelIdentities = [];
+
+		const items = $("#node-config-input-channelIdentities-container").editableList('items');
+
+		items.each(function () {
+			const container = $(this);
+
+			// Get references from data attributes
+			const channelSelect = container.data('channelSelect');
+			const identityInput = container.data('identityInput');
+
+			if (channelSelect && identityInput) {
+				const channel = channelSelect.val();
+				const identity = identityInput.typedInput('value');
+				const identityType = identityInput.typedInput('type');
+
+				if (channel && identity !== undefined && identity !== null && identity !== "") {
+					newChannelIdentities.push({
+						channel: channel,
+						identity: identity,
+						identityType: identityType
+					});
+				}
+			}
+		});
+
+		// Assign to node using plain object assignment
+		node.channelIdentities = newChannelIdentities;
+	}
+</script>
+
+<script type="text/html" data-template-name="sinch-start-conversation">
+  <div class="form-row">
+    <label for="node-input-name"><span data-i18n="name"></span></label>
+    <div style="display: inline-block; width: calc(100% - 105px)"><input type="text" id="node-input-name"></div>
+  </div>
+
+  <div class="form-row" style="margin-bottom:0;">
+    <label><i class="fa fa-book"></i> <span data-i18n="identities"></span></label>
+  </div>
+
+  <div class="form-row node-config-input-channelIdentities-container-row">
+    <ol id="node-config-input-channelIdentities-container"></ol>
+  </div>
+
+  <div class="form-row">
+    <label for="node-input-variables"><span data-i18n="variables"></span></label>
+    <input type="text" id="node-input-variables">
+  </div>
+</script>

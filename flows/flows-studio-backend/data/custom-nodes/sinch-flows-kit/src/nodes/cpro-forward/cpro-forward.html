@@ -1,0 +1,155 @@
+<script type="text/javascript">
+    RED.nodes.registerType('cpro-forward', {
+        category: 'Contact Pro',
+        color: '#EA7D82',
+        defaults: {
+            name: { value: "" },
+            cProConfig: { value: "", type: "cpro-config", required: true },
+            processingChannel: { value: "" },
+            processingQueue: { value: "" }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "font-awesome/fa-envelope",
+        label: function () {
+            return this.name || "CPro Forward";
+        },
+        paletteLabel: function () {
+            return "CPro Forward";
+        },
+
+        oneditprepare: function () {
+            const node = this;
+            const $channelSelect = $("#node-input-processingChannel");
+            const $queueSelect = $("#node-input-processingQueue");
+            const $configInput = $("#node-input-cProConfig");
+
+            let allQueues = [];
+
+            function resetUI() {
+                $channelSelect.html('<option value="">Select Channel</option>');
+                $queueSelect.html('<option value="">Select Queue</option>');
+            }
+
+            async function loadQueues() {
+                resetUI();
+
+                const configId = $configInput.val();
+
+                if (!configId || configId === '' || configId === '_ADD_') return;
+
+                try {
+                    // Load Config Node
+                    const configNode = RED.nodes.node(configId);
+                    if (!configNode || !configNode.cproSettings || !configNode.cproSettings.queues) return;
+
+                    // Get Queues
+                    allQueues = configNode.cproSettings.queues;
+
+                    /* -------- Channel Dedupe (robust) -------- */
+                    const channelMap = new Map();
+
+                    allQueues.forEach(q => {
+                        if (!q.channel) return;
+                        const key = q.channel.trim().toUpperCase();
+                        if (!channelMap.has(key)) {
+                            channelMap.set(key, q.channel.trim());
+                        }
+                    });
+
+                    const channels = [...channelMap.values()];
+
+                    /* -------- Render Channels -------- */
+                    $channelSelect.html('<option value="">Select Channel</option>');
+                    channels.forEach(ch => {
+                        $channelSelect.append(`<option value="${ch}">${ch}</option>`);
+                    });
+
+                    /* -------- Restore Saved State -------- */
+                    if (node.processingChannel) {
+                        $channelSelect.val(node.processingChannel);
+                        populateQueues(node.processingChannel);
+
+                        if (node.processingQueue) {
+                            $queueSelect.val(node.processingQueue);
+                        }
+                    }
+
+                } catch (err) {
+                    console.error('[loadQueues] Error:', err);
+                    RED.notify("Failed to load queues: " + err.message, "error");
+                }
+            }
+
+            function populateQueues(channel) {
+                $queueSelect.html('<option value="">Select Queue</option>');
+
+                const filtered = allQueues.filter(q => q.channel === channel);
+
+                filtered.forEach(q => {
+                    $queueSelect.append(
+                        `<option value="${q.queue}">${q.queue}</option>`
+                    );
+                });
+            }
+
+            /* -------- Events -------- */
+            $configInput.on('change', function () {
+                $channelSelect.val("");
+                $queueSelect.val("");
+                loadQueues();
+            });
+
+            $channelSelect.on('change', function () {
+                const selectedChannel = $(this).val();
+                $queueSelect.val("");
+                populateQueues(selectedChannel);
+            });
+
+            /* -------- Init -------- */
+            loadQueues();
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="cpro-forward">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name" placeholder="Name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-cProConfig"><i class="fa fa-cog"></i> Config</label>
+        <input type="text" id="node-input-cProConfig">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-processingChannel"><i class="fa fa-random"></i> Channel</label>
+        <select id="node-input-processingChannel" style="width:70%;">
+            <option value="">Select Channel</option>
+        </select>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-processingQueue"><i class="fa fa-list"></i> Queue</label>
+        <select id="node-input-processingQueue" style="width:70%;">
+            <option value="">Select Queue</option>
+        </select>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="cpro-forward">
+    <p>Forward messages to a ContactPro queue.</p>
+    <p>Queues are loaded dynamically from the selected <b>cpro-config</b> node.</p>
+    <h3>Configuration</h3>
+    <dl class="message-properties">
+        <dt>CPro Config <span class="property-type">cpro-config</span></dt>
+        <dd>The ContactPro configuration node containing queue definitions.</dd>
+
+        <dt>Channel <span class="property-type">string</span></dt>
+        <dd>Communication channel (Telegram, WhatsApp, etc).</dd>
+
+        <dt>Queue <span class="property-type">string</span></dt>
+        <dd>The target queue for routing.</dd>
+    </dl>
+</script>

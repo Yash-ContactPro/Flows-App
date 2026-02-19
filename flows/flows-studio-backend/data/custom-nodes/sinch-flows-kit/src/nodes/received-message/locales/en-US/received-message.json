@@ -1,0 +1,5 @@
+{
+  "node-label": "Receive Message",
+  "conversation-api-config": "Config",
+  "enable-redis-session": "Enable session management"
+}

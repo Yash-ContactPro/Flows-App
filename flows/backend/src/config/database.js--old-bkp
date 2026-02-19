@@ -1,0 +1,96 @@
+/**
+ * database.js
+ * ---------------------------------------------------
+ * Purpose:
+ *  - Centralized MongoDB connection utility
+ *  - Handles robust connection, errors, and optional reconnection logic
+ *
+ *
+ * Usage:
+ *  import connectDB from './database.js';
+ *  await connectDB();
+ */
+
+import mongoose from "mongoose";
+
+/**
+ * Connect to MongoDB
+ * ---------------------------------------------------
+ * - Uses MONGO_URI from environment variables
+ * - Applies safe Mongoose options
+ * - Logs connection status without revealing sensitive info
+ */
+const connectDB = async (MONGO_URI = process.env.MONGO_URI) => {
+  try {
+
+    // const { MONGO_URI, NODE_ENV } = process.env;
+
+    // // Validate DATABASE_URL exists
+    // if (!MONGO_URI) {
+
+    //   try {
+    //     const managerURL = process.env.FLOWS_MANAGER_DB
+    //     // Update the URL to your actual local/internal endpoint
+    //     const response = await axios.get(`${process.env.FLOWS_MANAGER_DB}/api/settings/database`);
+    //     if (response.data && response.data.connectionString) {
+    //       MONGO_URI = response.data.connectionString;
+    //     }
+    //   } catch (apiError) {
+    //     throw new Error("Could not fetch connection string from API and MONGO_URI is missing.");
+    //   }
+    // }
+
+    // 1. If there's an existing connection, close it first
+    if (mongoose.connection.readyState !== 0) {
+      console.log("Closing existing database connection...");
+      await mongoose.disconnect();
+    }
+
+    console.log(MONGO_URI)
+
+    // Connect with recommended options for modern Mongoose
+    await mongoose.connect(MONGO_URI, {
+      serverSelectionTimeoutMS: 5000, // Fail fast if DB not reachable
+    });
+
+    // Log successful connection
+    console.log(`✅ MongoDB connected successfully`);
+
+    /**
+     * handle connection events for monitoring
+     */
+    mongoose.connection.on("disconnected", () => {
+      console.warn("⚠️ MongoDB disconnected. Check your database or network.");
+    });
+
+    mongoose.connection.on("reconnected", () => {
+      console.log("🔄 MongoDB reconnected");
+    });
+
+    mongoose.connection.on("error", (err) => {
+      console.error("❌ MongoDB connection error:", err.message);
+    });
+
+    /**
+     * Optional: graceful shutdown in container/CI/CD environments
+     */
+    process.on("SIGINT", async () => {
+      await mongoose.disconnect();
+      console.log("🔌 MongoDB connection closed due to app termination (SIGINT)");
+      process.exit(0);
+    });
+
+    process.on("SIGTERM", async () => {
+      await mongoose.disconnect();
+      console.log("🔌 MongoDB connection closed due to app termination (SIGTERM)");
+      process.exit(0);
+    });
+
+  } catch (error) {
+    // log and exit on initial connection failure
+    console.error("❌ MongoDB connection failed:", error.message);
+    process.exit(1); // Non-zero exit code to fail CI/CD pipeline if DB is unreachable
+  }
+};
+
+export default connectDB;

@@ -1,0 +1,32 @@
+<script type="text/html" data-help-name="sinch-message">
+  <p>
+    Defines a Conversation API message. The message is defined in JSON format. 
+  </p>
+  <h4>Configuration</h4>
+  Variables can be added to the message using handlebar syntax <code>{{}}</code>. The variables' values are fetched from <code>msg.variables</code>.
+  
+  <h4>Message Example</h4>
+  <pre>
+  {
+    "text_message": {
+      "text": "Hello {{name}}, this is a text message."
+    }
+  }
+  </pre>
+  <p>
+    For more message examples, go to the <a href="https://developers.sinch.com/docs/conversation/message-types/text-message/" target="_blank">Conversation API documentation</a>.
+  </p>
+
+  <h3>Input</h3>
+  <dl class="message-properties">
+      <dt>message <span class="property-type">object</span></dt>
+      <dd>If provided, will override the message from the configuration.</dd>
+      <dt>variables <span class="property-type">object</span></dt>
+      <dd>Will be rendered in the message if defined using handlebar syntax.</dd>
+  </dl>
+  <h3>Output</h3>
+  <dl class="message-properties">
+      <dt>message <span class="property-type">object</span></dt>
+      <dd>The message to send.</dd>
+  </dl>
+</script>

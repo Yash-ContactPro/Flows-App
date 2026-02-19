@@ -1,0 +1,207 @@
+<script src="resources/sinch-flows-kit/sinch-dashboard-config.js"></script>
+
+<script type="text/javascript">
+	const composerURL = "https://dashboard.sinch.com/convapi/message-composer/";
+
+	RED.nodes.registerType("sinch-template", {
+		color: "#FFBE3C",
+		category: "Sinch Messaging",
+		defaults: {
+			name: { value: "" },
+			projectId: { value: "", required: true },
+			region: { value: "", required: true },
+			keyId: { value: "", required: true },
+			template: { value: "" },
+		},
+		credentials: {
+			keySecret: { type: "password" }
+		},
+		inputs: 1,
+		outputs: 1,
+		icon: "font-awesome/fa-file-code-o",
+		label: function () {
+			return this.name || this._("node-label") || "Select Template";
+		},
+		paletteLabel: function () {
+			return this._("node-label") || "Select Template";
+		},
+		oneditprepare() {
+			SinchDashboardEditor.initConfigProfiles(this);
+			setupTemplateEditor(this);
+		},
+		oneditsave() {
+			const saved = SinchDashboardEditor.save(this, false);
+
+			if (!saved) {
+				RED.notify("Failed to save configuration", "error");
+				return false;
+			}
+
+			this.template = $("#node-input-template").val() || "";
+			return true;
+		}
+	});
+
+	function setupTemplateEditor(node) {
+		const nodeInputTemplate = $("#node-input-template");
+		const nodeTemplateLinkBox = $("#node-template-link-box");
+		const nodeTemplateLink = $("#node-template-link");
+		const syncTemplateButton = $("#templates-sync-template-button");
+		const selectProfile = $("#select-config-profile");
+
+		const loadTemplates = () => {
+			const keySecret = $("#node-input-keySecret").val();
+			const projectId = $("#select-config-profile").val();
+
+			if (!projectId) {
+				nodeInputTemplate.empty();
+				nodeInputTemplate.prop("disabled", true);
+				nodeInputTemplate.append(
+					$("<option></option>")
+						.attr("value", "")
+						.text("Please select a config profile first")
+				);
+				return;
+			}
+
+			const profile = $("#select-config-profile").find(":selected").data("profile");
+
+			if (!profile || !keySecret) {
+				nodeInputTemplate.empty();
+				nodeInputTemplate.prop("disabled", true);
+				nodeInputTemplate.append(
+					$("<option></option>")
+						.attr("value", "")
+						.text("Missing configuration")
+				);
+				return;
+			}
+
+			nodeInputTemplate.prop("disabled", true);
+			nodeInputTemplate.empty();
+			nodeInputTemplate.append(
+				$("<option></option>")
+					.attr("value", "")
+					.text("Loading templates...")
+			);
+
+			$.ajax({
+				url: "sinch-conversation-api/templates",
+				method: "POST",
+				data: {
+					projectId: profile.projectId,
+					region: profile.region,
+					keyId: profile.keyId,
+					keySecret: keySecret || profile.keySecret
+				},
+				success: ({ templates }) => {
+					nodeInputTemplate.empty();
+
+					if (templates && templates.length) {
+						nodeInputTemplate.append(
+							$("<option></option>")
+								.attr("value", "")
+								.text("Select a template")
+						);
+
+						templates.forEach(({ description, id }) => {
+							nodeInputTemplate.append(
+								$("<option></option>")
+									.attr("value", id)
+									.attr("selected", node.template === id)
+									.text(description)
+							);
+						});
+						nodeInputTemplate.prop("disabled", false);
+
+						// Show link if template is selected
+						if (node.template) {
+							nodeTemplateLink.attr("href", `${composerURL}${node.template}`);
+							nodeTemplateLinkBox.show();
+						}
+					} else {
+						nodeTemplateLinkBox.hide();
+						nodeInputTemplate.prop("disabled", true);
+						nodeInputTemplate.append(
+							$("<option></option>")
+								.attr("value", "")
+								.text("No templates available")
+						);
+					}
+				},
+				error: () => {
+					nodeInputTemplate.empty();
+					nodeTemplateLinkBox.hide();
+					nodeInputTemplate.prop("disabled", true);
+					nodeInputTemplate.append(
+						$("<option></option>")
+							.attr("value", "")
+							.text("Failed to load templates")
+					);
+				}
+			});
+		};
+
+		// Template selection change
+		nodeInputTemplate.change((evt) => {
+			if (evt.target.value && evt.target.value !== "") {
+				nodeTemplateLink.attr("href", `${composerURL}${evt.target.value}`);
+				nodeTemplateLinkBox.show();
+			} else {
+				nodeTemplateLinkBox.hide();
+			}
+		});
+
+		// Profile change - reload templates
+		selectProfile.on("change", () => {
+			loadTemplates();
+		});
+
+		// Sync button
+		syncTemplateButton.click(() => {
+			loadTemplates();
+		});
+
+		// Initial load - wait a bit for profile to be loaded
+		setTimeout(() => {
+			loadTemplates();
+		}, 500);
+	}
+</script>
+
+<script type="text/html" data-template-name="sinch-template">
+	<div class="form-row">
+		<label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+		<div style="display: inline-block; width: calc(100% - 105px)">
+		<input type="text" id="node-input-name">
+		</div>
+	</div>
+
+	<!-- Sinch Dashboard Configuration -->
+	<div class="form-row">
+		<label for="select-config-profile"><i class="fa fa-cog"></i> Config Profile</label>
+		<select id="select-config-profile" style="width: 70%; min-width: 200px;" disabled>
+		<option value="">Select a config profile</option>
+		</select>
+	</div>
+
+	<div class="form-row" style="display:none">
+		<input type="password" id="node-input-keySecret">
+	</div>
+
+	<div class="form-row">
+		<label for="node-input-template"><i class="fa fa-file-code-o"></i> Template</label>
+		<div style="width: 70%; display: inline-flex;">
+		<select id="node-input-template" style="flex-grow: 1;" disabled></select>
+		<a class="red-ui-button" id="templates-sync-template-button" style="margin-left: 10px;">
+			<i class="fa fa-repeat"></i>
+		</a>
+		</div>
+	</div>
+
+	<div class="form-row" id="node-template-link-box" hidden style="margin-left: 105px;">
+		<a href="" id="node-template-link" target="_blank" style="color: blue; text-decoration: underline;">
+		Edit template
+		</a> on Sinch Dashboard.
+	</div>
+</script>

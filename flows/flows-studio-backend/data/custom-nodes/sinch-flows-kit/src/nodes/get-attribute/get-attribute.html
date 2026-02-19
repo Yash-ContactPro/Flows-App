@@ -1,0 +1,47 @@
+<script type="text/javascript">
+    RED.nodes.registerType('sinch-get-attribute', {
+        category: 'Session',
+        color: '#EDA9A4',
+        defaults: {
+            name: { value: "" },
+            attributeKey: { value: "", required: true },
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "font-awesome/fa-tag",
+        label: function () {
+            return this.name || "Get Attribute";
+        },
+        paletteLabel: function () {
+            return "Get Attribute";
+        },
+        oneditprepare: function () {
+            const $attr = $("#node-input-attributeKey");
+
+            if (!$attr.val()) {
+                $attr.val(""); // ensure placeholder state
+            }
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="sinch-get-attribute">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-attributeKey"><i class="fa fa-key"></i> Attribute</label>
+        <select id="node-input-attributeKey">
+            <option value="" selected disabled>Select attribute</option>
+            <option value="activeChannel">Active Channel</option>
+            <option value="conversationMode">Conversation Mode</option>
+            <option value="conversationLanguage">Conversation Language</option>
+        </select>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="sinch-get-attribute">
+    <p>Extracts a specific attribute from the message payload.</p>
+</script>

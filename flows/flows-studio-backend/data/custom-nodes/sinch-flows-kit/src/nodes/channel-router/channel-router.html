@@ -1,0 +1,315 @@
+<script type="text/javascript">
+    RED.nodes.registerType('sinch-channel-router', {
+        category: 'Session',
+        color: '#EDA9A4',
+
+        defaults: {
+            name: { value: "" },
+            channels: { value: [] },
+            outputs: { value: 1 } 
+        },
+
+        inputs: 1,
+        outputs: 1,
+
+        icon: "font-awesome/fa-random",
+
+        label: function () {
+            return this.name || "Channel Router";
+        },
+
+        paletteLabel: "Channel Router",
+
+        /**
+         * Define labels for each output port
+         * @param {number} index - The output port index (0-based)
+         * @return {string} Label for the output port
+         */
+        outputLabels: function (index) {
+            if (this.channels && index < this.channels.length) {
+                // Map channel values to readable labels
+                const channelLabels = {
+                    "WHATSAPP": "WhatsApp",
+                    "TELEGRAM": "Telegram",
+                    "SINCH_CHAT": "Sinch Chat"
+                };
+                return channelLabels[this.channels[index]] || this.channels[index];
+            }
+            return "Otherwise";
+        },
+
+        /**
+         * Called when a node is being imported or loaded
+         * This ensures outputs are set correctly before rendering
+         */
+        onpaletteadd: function () {
+            // Recalculate outputs when the node type is added to palette
+            if (this.channels && Array.isArray(this.channels)) {
+                this.outputs = this.channels.length + 1;
+            }
+        },
+
+        /**
+         * Called after the node properties are loaded from storage
+         */
+        oneditprepare: function () {
+            const node = this;
+
+            // Available channel options
+            const channelMap = [
+                { value: "WHATSAPP", label: "WhatsApp" },
+                { value: "TELEGRAM", label: "Telegram" },
+                { value: "SINCH_CHAT", label: "Sinch Chat" }
+            ];
+
+            const $list = $("#node-input-channels-list");
+            const $addBtn = $("#addNewChannel");
+
+            // Load saved channels from node configuration
+            let savedChannels = node.channels || [];
+
+            /**
+             * Retrieves the currently selected channels from the editable list.
+             * @return {Array<string>} An array of selected channel values.
+             */
+            function getSelectedChannels() {
+                const selected = [];
+                $list.editableList('items').each(function () {
+                    const val = $(this).find("select").val();
+                    if (val) selected.push(val);
+                });
+                return selected;
+            }
+
+            /**
+             * Builds a select element containing all available channel options.
+             * Filters out already-selected channels (except the current value)
+             * @param {string} [currentValue] The currently selected channel value.
+             * @return {jQuery} A jQuery object representing the select element.
+             */
+            function buildSelect(currentValue) {
+                const used = getSelectedChannels();
+                const select = $('<select class="node-input-channel"></select>');
+
+                // Add placeholder option
+                $('<option>')
+                    .val("")
+                    .text("Select channel")
+                    .prop("disabled", true)
+                    .appendTo(select);
+
+                // Add available channel options
+                channelMap.forEach(ch => {
+                    // Only show channels that aren't already selected, or the current value
+                    if (ch.value === currentValue || !used.includes(ch.value)) {
+                        $('<option>')
+                            .val(ch.value)
+                            .text(ch.label)
+                            .appendTo(select);
+                    }
+                });
+
+                select.val(currentValue || "");
+                return select;
+            }
+
+            /**
+             * Refresh all dropdown selects to update available options
+             * Called when any channel selection changes
+             */
+            function refreshAllSelects() {
+                $list.editableList('items').each(function () {
+                    const row = $(this);
+                    const oldSelect = row.find("select");
+                    const value = oldSelect.val();
+
+                    // Replace with new select that has updated options
+                    const newSelect = buildSelect(value);
+                    oldSelect.replaceWith(newSelect);
+
+                    // Re-attach change event listener
+                    newSelect.on("change", function () {
+                        refreshAllSelects();
+                    });
+                });
+            }
+
+            /**
+             * Initialize the editable list for managing channels
+             */
+            $list.editableList({
+                /**
+                 * Called when a new item is added to the list
+                 * @param {jQuery} container - Container element for the new item
+                 * @param {number} i - Index of the item
+                 * @param {string} data - The channel value for this item
+                 */
+                addItem: function (container, i, data) {
+                    const row = $('<div/>').appendTo(container);
+                    const select = buildSelect(data).appendTo(row);
+
+                    // When selection changes, refresh all dropdowns
+                    select.on("change", function () {
+                        refreshAllSelects();
+                    });
+
+                    refreshAllSelects();
+                },
+                removable: true,    // Allow items to be removed
+                sortable: true,     // Allow items to be reordered
+                addButton: false,   // Don't show default add button (we have our own)
+
+                /**
+                 * Called when an item is removed from the list
+                 */
+                removeItem: function (data) {
+                    // Refresh selects when an item is removed
+                    setTimeout(refreshAllSelects, 10);
+                }
+            });
+
+            // Load saved channels into the editable list
+            if (savedChannels.length) {
+                savedChannels.forEach(ch => {
+                    $list.editableList('addItem', ch);
+                });
+            } else {
+                // If no channels saved, add one empty row to start
+                $list.editableList('addItem', "");
+            }
+
+            /**
+             * Handle "Add Channel" button click
+             */
+            $addBtn.on("click", function (e) {
+                e.preventDefault();
+
+                // Check if all available channels are already added
+                if (getSelectedChannels().length >= channelMap.length) {
+                    RED.notify(
+                        "All available channels are already added.",
+                        "warning"
+                    );
+                    return;
+                }
+
+                // Add a new empty row
+                $list.editableList('addItem', "");
+            });
+        },
+
+        /**
+         * Called when the user clicks "Done" in the edit dialog
+         * Validates and saves the configuration
+         * @return {boolean} False to prevent saving if validation fails
+         */
+        oneditsave: function () {
+            const channels = [];
+            let hasInvalid = false;
+
+            // Get all selected channels from the editable list
+            $("#node-input-channels-list")
+                .editableList('items')
+                .each(function () {
+                    const select = $(this).find("select");
+                    const val = select.val();
+
+                    // Check if channel is selected
+                    if (!val) {
+                        hasInvalid = true;
+                        select.addClass("input-error");
+                    } else {
+                        select.removeClass("input-error");
+                        channels.push(val);
+                    }
+                });
+
+            // Prevent saving if there are invalid selections
+            if (hasInvalid) {
+                RED.notify(
+                    "Please select a channel for every row before saving.",
+                    "error"
+                );
+                return false;
+            }
+
+            // Update node configuration
+            this.channels = channels;
+            this.outputs = channels.length + 1; // +1 for "Otherwise" output
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="sinch-channel-router">
+    <div class="form-row">
+        <label for="node-input-name">
+            <i class="fa fa-tag"></i> Name
+        </label>
+        <input type="text" id="node-input-name">
+    </div>
+
+    <div class="form-row node-input-rule-container-row">
+        <h3>Channels</h3>
+
+        <div class="red-ui-editableList-border red-ui-editableList-container">
+            <ol id="node-input-channels-list" style="margin:0; padding:0;"></ol>
+        </div>
+
+        <button id="addNewChannel" type="button" class="red-ui-button" style="margin-top: 8px;">
+            <i class="fa fa-plus"></i> Add Channel
+        </button>
+    </div>
+</script>
+
+<script type="text/html" data-help-name="sinch-channel-router">
+    <h3>Description</h3>
+    <p>
+        Routes incoming messages to different outputs based on the message’s communication channel
+        (for example: WhatsApp, Telegram, SMS, etc).
+    </p>
+    <p>
+        Each configured channel maps to a dedicated output. Messages that do not match any configured
+        channel are routed to a final <b>Otherwise</b> output.
+    </p>
+
+    <h3>Inputs</h3>
+    <p>
+        The channel is read from the message using the following priority:
+    </p>
+    <ol>
+        <li><code>msg.activeChannel</code></li>
+        <li><code>msg.contact.channelIdentities[0].channel</code></li>
+        <li><code>msg.lastResponse.message.channelIdentity.channel</code></li>
+    </ol>
+    <p>
+        If no channel information is found, the message is treated as unmatched.
+    </p>
+
+    <h3>Outputs</h3>
+    <ul>
+        <li><b>Outputs 1..N</b> – One output per configured channel, in the order defined</li>
+        <li><b>Last output (Otherwise)</b> – Used when no channel is found or no match exists</li>
+    </ul>
+    <p>
+        Each input message is routed to exactly one output.
+    </p>
+
+    <h3>Configuration</h3>
+    <p>
+        <b>Channels</b><br>
+        List of channel identifiers to match against incoming messages.
+        Matching is case-insensitive.
+    </p>
+    <p>
+        The number of outputs is automatically derived from the number of configured channels,
+        plus one additional <b>Otherwise</b> output.
+    </p>
+
+    <h3>Status</h3>
+    <ul>
+        <li><b>Routed: &lt;channel&gt;</b> – Message matched a configured channel</li>
+        <li><b>Unmatched: &lt;channel&gt;</b> – Channel found but not configured</li>
+        <li><b>No channel found</b> – Message missing channel information</li>
+        <li><b>X channel(s) ready</b> – Idle / ready state</li>
+    </ul>
+</script>

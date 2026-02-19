@@ -1,0 +1,542 @@
+<script type="text/javascript">
+    RED.nodes.registerType("sinch-dashboard-configuration", {
+        category: "config",
+        defaults: {
+            name: { value: "" },
+            projectId: { 
+                value: "", 
+                required: true,
+                validate: function (v) {
+                    return v && v.trim().length > 0;
+                }
+            },
+            region: { 
+                value: "", 
+                required: true,
+                validate: function (v) {
+                    return v && v.trim().length > 0;
+                }
+            },
+            keyId: { 
+                value: "",
+                required: true,
+                validate: function (v) {
+                    return v && v.trim().length > 0;
+                }
+            },
+            keySecret: { value: "" },
+            projectDisplayName: { value: "" }
+        },
+        credentials: {
+            keySecret: { type: "text", required: true }
+        },
+        label: function () {
+            return this.name || this.projectDisplayName || this.projectId || "Sinch Dashboard Configuration";
+        },
+        paletteLabel: function () {
+            return "Sinch Dashboard Configuration";
+        },
+        oneditprepare: oneditprepare,
+        oneditsave: oneditsave,
+        oneditcancel: oneditcancel
+    });
+
+    function oneditsave() {
+        const projectId = $("#node-config-input-projectId").val();
+        const region = $("#node-config-input-region").val();
+        const keyId = $("#node-config-input-keyId").val();
+
+        if (!projectId) {
+            RED.notify("Please select a project", "error");
+            return false;
+        }
+
+        if (!region || !keyId) {
+            RED.notify("Missing required configuration fields", "error");
+            return false;
+        }
+
+        return true;
+    }
+
+    function oneditcancel() {
+        // Cleanup if needed
+    }
+
+    function oneditprepare() {
+        const node = this;
+
+        // Get current node info
+        const currentNodeId = node.id || null;
+        const currentProjectId = node.projectId || null;
+
+        // Cache DOM elements
+        const $statusText = $("#config-status");
+        const $projectSelect = $("#node-config-input-projectSelect");
+        const $refreshButton = $("#trigger-refresh-button");
+
+        // Hidden input fields
+        const $projectId = $("#node-config-input-projectId");
+        const $region = $("#node-config-input-region");
+        const $keyId = $("#node-config-input-keyId");
+        const $keySecret = $("#node-config-input-keySecret");
+        const $displayName = $("#node-config-input-projectDisplayName");
+
+        // State management
+        let loadedProjects = [];
+        let isLoading = false;
+
+        /**
+         * Get all configuration nodes of this type
+         * @returns {Array} Array of config nodes
+         */
+        function getAllConfigNodes() {
+            const configs = [];
+            RED.nodes.eachConfig(function (cfg) {
+                if (cfg.type === "sinch-dashboard-configuration") {
+                    configs.push(cfg);
+                }
+            });
+            return configs;
+        }
+
+        /**
+         * Get project usage info
+         * @param {string} projectId 
+         * @returns {{nodeId: string, displayName: string}|null}
+         */
+        function getProjectUsage(projectId) {
+            if (!projectId) return null;
+
+            const allConfigs = getAllConfigNodes();
+
+            for (let i = 0; i < allConfigs.length; i++) {
+                const cfg = allConfigs[i];
+
+                // Skip current node
+                if (cfg.id === currentNodeId) {
+                    continue;
+                }
+
+                // Check if this OTHER config uses the same projectId
+                if (cfg.projectId === projectId) {
+                    return {
+                        nodeId: cfg.id,
+                        displayName: cfg.projectDisplayName || cfg.projectId || "Unknown"
+                    };
+                }
+            }
+
+            return null;
+        }
+
+        /**
+         * Check if a project is available for the current node
+         * @param {string} projectId 
+         * @returns {boolean}
+         */
+        function isProjectAvailableForCurrentNode(projectId) {
+            if (!projectId) return false;
+
+            // Special case: If this is the project currently selected by THIS node,
+            // it's always available (we're just re-editing the same config)
+            if (projectId === currentProjectId) {
+                return true;
+            }
+
+            // Otherwise, check if any OTHER node is using it
+            const usage = getProjectUsage(projectId);
+            return usage === null;
+        }
+
+        /**
+         * Update UI loading state
+         */
+        function setLoadingState(loading) {
+            isLoading = loading;
+
+            if (loading) {
+                $statusText.text("Loading projects...").css("color", "#666");
+                $refreshButton.addClass("loading").prop("disabled", true);
+                $projectSelect.prop("disabled", true);
+            } else {
+                $refreshButton.removeClass("loading").prop("disabled", false);
+            }
+        }
+
+        /**
+         * Update status message
+         */
+        function setStatus(message, type = 'info') {
+            const colors = {
+                success: '#28a745',
+                error: '#dc3545',
+                warning: '#ffc107',
+                info: '#666'
+            };
+
+            $statusText.text(message).css("color", colors[type] || colors.info);
+        }
+
+        /**
+         * Populate the project dropdown
+         * FIXED: Prevents duplicate entries and properly shows usage status
+         */
+        function populateProjectSelect(projects) {
+            $projectSelect.empty();
+
+            if (!projects || projects.length === 0) {
+                $projectSelect.append(
+                    $("<option>").val("").text("No projects available").prop("disabled", true)
+                );
+                $projectSelect.prop("disabled", true);
+                return;
+            }
+
+            // Add default option
+            $projectSelect.append(
+                $("<option>")
+                    .val("")
+                    .text("-- Select a project --")
+                    .prop("disabled", true)
+                    .prop("selected", true)
+            );
+
+            // Remove duplicates by creating a Map with projectId as key
+            const uniqueProjects = new Map();
+            projects.forEach(project => {
+                if (project && project.id && !uniqueProjects.has(project.id)) {
+                    uniqueProjects.set(project.id, project);
+                }
+            });
+
+            // Convert back to array and sort
+            const projectList = Array.from(uniqueProjects.values());
+
+            // Sort: available projects first, then used ones, alphabetically within each group
+            projectList.sort((a, b) => {
+                const aAvailable = isProjectAvailableForCurrentNode(a.id);
+                const bAvailable = isProjectAvailableForCurrentNode(b.id);
+
+                // Available projects come first
+                if (aAvailable && !bAvailable) return -1;
+                if (!aAvailable && bAvailable) return 1;
+
+                // Within same availability, sort alphabetically
+                return (a.name || a.id).localeCompare(b.name || b.id);
+            });
+
+            // Add each project to dropdown
+            projectList.forEach((project) => {
+                const isCurrentProject = (project.id === currentProjectId);
+                const usage = getProjectUsage(project.id);
+                const isUsedByOther = (usage !== null);
+
+                let displayText = project.name || project.id;
+                let isDisabled = false;
+
+                if (isCurrentProject) {
+                    // This is the project currently selected by this node
+                    displayText += " (current selection)";
+                    isDisabled = false; // Always allow reselecting current project
+                } else if (isUsedByOther) {
+                    // Used by a different node
+                    displayText += ` (in use by: ${usage.displayName})`;
+                    isDisabled = true;
+                }
+
+                $("<option>")
+                    .val(project.id)
+                    .text(displayText)
+                    .prop("disabled", isDisabled)
+                    .data("project", project)
+                    .appendTo($projectSelect);
+            });
+
+            $projectSelect.prop("disabled", false);
+        }
+
+        /**
+         * Handle project selection change
+         */
+        function onProjectChange() {
+            const selectedId = $projectSelect.val();
+
+            if (!selectedId) {
+                return;
+            }
+
+            const selectedOption = $projectSelect.find("option:selected");
+            const project = selectedOption.data("project");
+
+            if (!project) {
+                console.warn("Project data not found for selected option");
+                return;
+            }
+
+            // Populate hidden fields
+            $projectId.val(project.id);
+            $region.val(project.region || "");
+            $keyId.val(project.keyId || "");
+            $keySecret.val(project.keySecret || "");
+            $displayName.val(project.name || project.id);
+
+            // setStatus(`Selected: ${project.name || project.id}`, 'success');
+        }
+
+        /**
+         * Load projects from external service
+         */
+        function loadProjects() {
+            if (isLoading) {
+                console.log("Already loading, skipping duplicate request");
+                return;
+            }
+
+            setLoadingState(true);
+
+            $.ajax({
+                url: location.pathname + "sinch-conversation-api/projects",
+                method: "GET",
+                timeout: 15000,
+                success: function (response) {
+                    try {
+                        if (!response || !Array.isArray(response.projects)) {
+                            throw new Error("Invalid configuration response format");
+                        }
+
+                        // Transform and validate projects, removing duplicates
+                        const projectMap = new Map();
+
+                        response.projects.forEach((p) => {
+                            if (p && p.id) {
+                                // Use Map to automatically handle duplicates
+                                projectMap.set(p.id, {
+                                    id: p.id,
+                                    name: p.name || p.id,
+                                    region: p.region || "",
+                                    keyId: p.keyId || "",
+                                    keySecret: p.keySecret || ""
+                                });
+                            }
+                        });
+
+                        loadedProjects = Array.from(projectMap.values());
+
+                        if (loadedProjects.length === 0) {
+                            setStatus("No projects found", 'warning');
+                            populateProjectSelect([]);
+                            return;
+                        }
+
+                        // Populate dropdown
+                        populateProjectSelect(loadedProjects);
+
+                        // Restore previous selection if valid
+                        restoreSelection();
+
+                        setStatus(`Loaded ${loadedProjects.length} project(s)`, 'success');
+
+                    } catch (error) {
+                        console.error("Error processing projects:", error);
+                        setStatus("Failed to process projects", 'error');
+                        RED.notify("Error: " + error.message, "error");
+                    }
+                },
+                error: function (jqXHR, textStatus, errorThrown) {
+                    const errorMsg = textStatus === 'timeout'
+                        ? "Request timed out"
+                        : "Failed to load configuration";
+
+                    setStatus(errorMsg, 'error');
+                    RED.notify(`Failed to load projects: ${errorMsg}`, "error");
+                    console.error("AJAX Error:", textStatus, errorThrown);
+                },
+                complete: function () {
+                    setLoadingState(false);
+                }
+            });
+
+            function loadApps() {
+                // Implementation of loadApps if needed
+            }
+        }
+
+        /**
+         * Restore previous project selection if still valid
+         */
+        function restoreSelection() {
+            if (!currentProjectId) {
+                // New node, no previous selection
+                selectFirstAvailableProject();
+                return;
+            }
+
+            // Check if the previous project still exists
+            const existingProject = loadedProjects.find(p => p.id === currentProjectId);
+
+            if (!existingProject) {
+                console.warn(`Previously selected project ${currentProjectId} no longer exists`);
+                setStatus("Previous project no longer available", 'warning');
+                selectFirstAvailableProject();
+                return;
+            }
+
+            // When re-editing the same node, we should ALWAYS allow
+            // reselecting the current project, even if it would be "used" by this node
+            $projectSelect.val(currentProjectId);
+            onProjectChange();
+
+            setStatus(`Restored selection: ${existingProject.name || currentProjectId}`, 'info');
+        }
+
+        /**
+         * Select the first available project
+         */
+        function selectFirstAvailableProject() {
+            const availableProject = loadedProjects.find(p =>
+                isProjectAvailableForCurrentNode(p.id)
+            );
+
+            if (availableProject) {
+                $projectSelect.val(availableProject.id);
+                onProjectChange();
+                setStatus(`Auto-selected: ${availableProject.name || availableProject.id}`, 'info');
+            } else {
+                // No projects available
+                setStatus("All projects are in use by other nodes", 'warning');
+                $projectSelect.val("");
+
+                // Clear fields
+                $projectId.val("");
+                $region.val("");
+                $keyId.val("");
+                $keySecret.val("");
+                $displayName.val("");
+            }
+        }
+
+        // Event listeners
+        $projectSelect.on("change", onProjectChange);
+
+        $refreshButton.on("click", function (e) {
+            e.preventDefault();
+            loadProjects();
+        });
+
+        // Initial load
+        loadProjects();
+    }
+</script>
+
+<script type="text/html" data-template-name="sinch-dashboard-configuration">
+    <!-- Hidden persisted fields -->
+    <input type="hidden" id="node-config-input-projectId">
+    <input type="hidden" id="node-config-input-region">
+    <input type="hidden" id="node-config-input-keyId">
+    <input type="hidden" id="node-config-input-keySecret">
+    <input type="hidden" id="node-config-input-projectDisplayName">
+
+    <div class="form-row">
+        <label for="node-config-input-name">
+            <i class="fa fa-tag"></i> Name
+        </label>
+        <input type="text" id="node-config-input-name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-config-input-projectSelect">
+            <i class="fa fa-briefcase"></i> Config Profile
+        </label>
+        <select id="node-config-input-projectSelect" disabled>
+            <option value="">Loading...</option>
+        </select>
+        <button type="button" class="red-ui-button" id="trigger-refresh-button" title="Refresh project list">
+            <i class="fa fa-refresh"></i> Refresh
+        </button>
+    </div>
+
+    <div class="form-row">
+        <label>
+            <i class="fa fa-info-circle"></i> Status
+        </label>
+        <span id="config-status" style="font-weight: 500;"></span>
+    </div>
+
+    <div class="form-tips" style="margin-top: 15px;">
+        <p style="margin: 0 0 8px 0;">
+            <strong><i class="fa fa-lightbulb-o"></i> How it works:</strong>
+        </p>
+        <ul style="margin: 0; padding-left: 20px; line-height: 1.6;">
+            <li>Each project can only be used by <strong>one</strong> configuration node</li>
+            <li>Projects in use by other nodes are disabled</li>
+            <li>You can always reselect your current project when editing</li>
+            <li>Delete unused config nodes to free up projects</li>
+        </ul>
+    </div>
+
+    <style>
+        #trigger-refresh-button {
+            white-space: nowrap;
+            transition: opacity 0.2s ease;
+        }
+
+        #trigger-refresh-button.loading {
+            pointer-events: none;
+            opacity: 0.5;
+        }
+
+        #trigger-refresh-button.loading i {
+            animation: fa-spin 1s infinite linear;
+        }
+
+        #trigger-refresh-button:hover:not(.loading) {
+            opacity: 0.8;
+        }
+
+        /* Ensure dropdown options are readable */
+        #node-config-input-projectSelect option[disabled] {
+            color: #999;
+            font-style: italic;
+        }
+    </style>
+</script>
+
+<script type="text/html" data-help-name="sinch-dashboard-configuration">
+    <p>
+        Configuration node for Sinch Conversation API projects. Manages project 
+        credentials and ensures each project is only used once.
+    </p>
+    
+    <h3>Setup</h3>
+    <ol>
+        <li>Click the <strong>Refresh</strong> button to load available projects</li>
+        <li>Select a project from the dropdown</li>
+        <li>Projects already in use will be disabled and show which node is using them</li>
+        <li>Click <strong>Done</strong> to save</li>
+    </ol>
+
+    <h3>Project Status Indicators</h3>
+    <dl class="message-properties">
+        <dt>(current selection)</dt>
+        <dd>The project currently assigned to this node - can always be reselected</dd>
+        
+        <dt>(in use by: NodeName)</dt>
+        <dd>Project is being used by another configuration node and cannot be selected</dd>
+    </dl>
+
+    <h3>Troubleshooting</h3>
+    <h4>All projects are in use</h4>
+    <p>If you see this message:</p>
+    <ul>
+        <li>Go to Configuration Nodes panel (Ctrl+G → C)</li>
+        <li>Delete unused Sinch Dashboard Configuration nodes</li>
+        <li>Click Refresh to reload the project list</li>
+    </ul>
+    
+    <h4>Can't find my project</h4>
+    <p>
+        Click the Refresh button to reload projects from the Sinch API. 
+        If the project still doesn't appear, verify it exists in your Sinch dashboard.
+    </p>
+</script>

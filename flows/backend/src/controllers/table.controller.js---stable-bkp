@@ -1,0 +1,1607 @@
+import mongoose from "mongoose";
+import { buildMongooseSchema } from "../utils/typeCheck.js";
+import { getNextId } from "../utils/counters.js";
+import crypto from "crypto";
+import { parse } from "csv-parse/sync"; // <-- use sync parser
+import { secondaryConnection } from "../config/secondary-database.js";
+
+/**
+ * Get all tables (collections) in MongoDB
+ */
+export const getTables = async (req, res) => {
+  try {
+    const collections = await mongoose.connection.db
+      .listCollections({ name: { $regex: /^usr_/ } })
+      .toArray();
+
+    const names = collections.map((c) => c.name);
+
+    res.status(200).json({
+      success: true,
+      data: names,
+    });
+  } catch (error) {
+    console.error("Error fetching collections:", error);
+    res.status(500).json({
+      success: false,
+      message: "Failed to fetch collections",
+    });
+  }
+};
+
+/**
+ * Create a new table (collection) dynamically
+ * Only the schema is defined; collection starts empty
+ */
+
+
+/* ---------- Allowed Type Map ---------- */
+const typeMap = {
+  text: String,
+  numeric: Number,
+  boolean: Boolean,
+  timestamp: Date,
+  json: mongoose.Schema.Types.Mixed,
+  email: String,
+  url: String,
+  phone: String,
+};
+
+/* ---------- Helpers ---------- */
+const normalizeName = (val = "") =>
+  val.trim().replace(/\s+/g, "_").toLowerCase();
+
+export const createTable = async (req, res) => {
+  try {
+    let { tableName, columns } = req.body;
+
+    /* ---------- TABLE NAME VALIDATION ---------- */
+    if (!tableName || typeof tableName !== "string") {
+      return res.status(400).json({ error: "Table name is required" });
+    }
+
+    tableName = normalizeName(tableName);
+
+    if (!tableName.startsWith("usr_")) {
+      tableName = `usr_${tableName}`;
+    }
+
+    /* ---------- COLUMNS VALIDATION ---------- */
+    if (!Array.isArray(columns) || columns.length === 0) {
+      return res
+        .status(400)
+        .json({ error: "At least one column is required" });
+    }
+
+    const seenNames = new Set();
+    const schemaDefinition = {};
+    const jsonSchemaProperties = {};
+    const requiredFields = [];
+
+    for (const col of columns) {
+      if (!col?.name || !col?.type) {
+        return res
+          .status(400)
+          .json({ error: "Each column must have name and type" });
+      }
+
+      const name = normalizeName(col.name);
+
+      if (seenNames.has(name)) {
+        return res
+          .status(400)
+          .json({ error: `Duplicate column name: ${name}` });
+      }
+      seenNames.add(name);
+
+      const mongooseType = typeMap[col.type];
+      if (!mongooseType) {
+        return res
+          .status(400)
+          .json({ error: `Unsupported column type: ${col.type}` });
+      }
+
+      schemaDefinition[name] = { type: mongooseType };
+
+      jsonSchemaProperties[name] = {
+        type:
+          mongooseType === String
+            ? "string"
+            : mongooseType === Number
+            ? "number"
+            : mongooseType === Boolean
+            ? "boolean"
+            : mongooseType === Date
+            ? "string"
+            : "object",
+      };
+
+      if (col.required === true) {
+        requiredFields.push(name);
+      }
+    }
+
+    /* ---------- REQUIRED COLUMN ENFORCEMENT ---------- */
+    if (requiredFields.length === 0) {
+      return res.status(400).json({
+        error: "At least one column must be required",
+      });
+    }
+
+    /* ---------- DB  ---------- */
+    const db = mongoose.connection.db;
+
+    const existing = await db
+      .listCollections({ name: tableName })
+      .toArray();
+
+    if (existing.length > 0) {
+      return res.status(400).json({ error: "Table already exists" });
+    }
+
+    /* ---------- CREATE MONGOOSE MODEL ---------- */
+    const schema = new mongoose.Schema(schemaDefinition, {
+      strict: false,
+      timestamps: true,
+    });
+
+    const conn = mongoose.connection;
+    if (!conn.models[tableName]) {
+      conn.model(tableName, schema, tableName);
+    }
+
+    /* ---------- CREATE COLLECTION ---------- */
+    await conn.createCollection(tableName);
+
+    /* ---------- JSON SCHEMA METADATA ---------- */
+    const jsonSchema = {
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      required: requiredFields,
+      properties: jsonSchemaProperties,
+      additionalProperties: true,
+    };
+
+    await db.collection("__table_schemas").insertOne({
+      tableName,
+      columns: columns.map((c) => ({
+        name: normalizeName(c.name),
+        type: c.type,
+        required: Boolean(c.required),
+      })),
+      jsonSchema,
+      createdAt: new Date(),
+    });
+
+    return res.status(201).json({
+      success: true,
+      table: {
+        name: tableName,
+        columns,
+        jsonSchema,
+      },
+    });
+  } catch (err) {
+    console.error("createTable error:", err);
+    return res.status(500).json({ error: "Server error" });
+  }
+};
+
+
+/* ------------------------- Helper function for Get Table Columns  ------------------------- */
+async function inferColumns(db, collectionName, limit = 100) {
+  const docs = await db
+    .collection(collectionName)
+    .find({})
+    .limit(limit)
+    .toArray();
+
+    // console.log(db)
+
+
+  if (!docs.length) {
+    console.log("⚠️ No documents found for inference");
+  }
+
+  const fieldStats = {};
+  const docCount = docs.length;
+
+  docs.forEach((doc) => {
+    Object.entries(doc).forEach(([key, value]) => {
+      if (["_id", "__v", "createdAt", "updatedAt"].includes(key)) return;
+
+      if (!fieldStats[key]) {
+        fieldStats[key] = { count: 0, types: {} };
+      }
+
+      fieldStats[key].count++;
+
+      const type = inferType(value);
+      fieldStats[key].types[type] =
+        (fieldStats[key].types[type] || 0) + 1;
+    });
+  });
+
+  return Object.entries(fieldStats).map(([name, stats]) => {
+    const type = Object.entries(stats.types)
+      .sort((a, b) => b[1] - a[1])[0][0];
+
+    return {
+      name,
+      type,
+      required: stats.count === docCount,
+    };
+  });
+}
+
+
+
+function inferType(value) {
+  if (value === null || value === undefined) return "text";
+
+  if (typeof value === "number") return "numeric";
+  if (typeof value === "string") return "text";
+  if (typeof value === "boolean") return "boolean";
+  if (value instanceof Date) return "date";
+  if (Array.isArray(value)) return "array";
+  if (typeof value === "object") return "object";
+
+  return "text";
+}
+
+export const getAllTablesWithColumns = async (req, res) => {
+  try {
+    const apiKey = req.headers["x-api-key"];
+    console.log("API KEY:"+apiKey)
+
+    if (!apiKey || apiKey !== process.env.INTERNAL_API_KEY) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or missing API key",
+      });
+    }
+
+    const { dbName } = req.params;
+
+    if (!dbName) {
+      return res.status(400).json({
+        success: false,
+        message: "DB Name is required",
+      });
+    }
+    console.log("Received request for tables in DB:", dbName);
+    const db = getDbConnection(req);
+    // console.log(db);
+
+    /* ---------------- Fetch All usr_ Collections ---------------- */
+    const collections = await db
+      .listCollections({ name: /^usr_/ }, { nameOnly: true })
+      .toArray();
+
+    if (!collections.length) {
+      return res.json({
+        success: true,
+        tables: [],
+        message: "No user tables found",
+      });
+    }
+
+    /* ---------------- Process Each Collection ---------------- */
+    const tablesData = await Promise.all(
+      collections.map(async (col) => {
+        const collectionName = col.name;
+
+        let columns = [];
+
+        /* ----------- Try Metadata First ----------- */
+        const schemaDoc = await db
+          .collection("__table_schemas")
+          .findOne({ tableName: collectionName });
+
+        if (schemaDoc?.columns?.length) {
+          columns = schemaDoc.columns;
+        } else {
+          /* ----------- Fallback to Inference ----------- */
+          columns = await inferColumns(db, collectionName);
+        }
+
+        return {
+          tableName: collectionName,
+          columns,
+        };
+      })
+    );
+
+    return res.status(200).json({
+      success: true,
+      dbName,
+      tables: tablesData,
+    });
+  } catch (error) {
+    console.error("getAllTablesWithColumns error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to fetch tables with columns",
+      error: error.message,
+    });
+  }
+};
+
+/* ------------------------- Get Table Columns  ------------------------- */
+export const getTableColumns = async (req, res) => {
+  try {
+    const apiKey = req.headers["x-api-key"];
+    if (!apiKey || apiKey !== process.env.INTERNAL_API_KEY) {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: "Invalid or missing API key",
+      });
+    }
+
+    let { collectionName } = req.params;
+    const { dbName } = req.params;
+
+    if (!collectionName || !collectionName.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Collection name is required",
+      });
+    }
+
+    collectionName = collectionName.trim().toLowerCase();
+    if (!collectionName.startsWith("usr_")) {
+      collectionName = `usr_${collectionName}`;
+    }
+
+    let db = getDbConnection(req);
+
+
+    // 🔹 Check if collection exists
+    const exists = await db.listCollections({ name: collectionName }).toArray();
+
+    if (!exists.length) {
+      return res.status(404).json({
+        success: false,
+        message: "Table not found",
+      });
+    }
+
+    // 🔹 Try metadata first
+    const schemaDoc = await db
+      .collection("__table_schemas")
+      .findOne({ tableName: collectionName });
+
+    if (schemaDoc?.columns?.length) {
+      return res.status(200).json({
+        success: true,
+        tableName: collectionName,
+        columns: schemaDoc.columns,
+        source: "metadata",
+      });
+    }
+
+    // 🔹 Fallback: infer from documents
+    const inferredColumns = await inferColumns(db, collectionName);
+    
+
+    // if (!inferredColumns.length) {
+    //   return res.status(200).json({
+    //     success: true,
+    //     tableName: collectionName,
+    //     columns: [],
+    //     source: "empty_collection",
+    //     message: "Collection has no documents",
+    //   });
+    // }
+    console.log("Inferred columns:", inferredColumns);
+    return res.status(200).json({
+      success: true,
+      tableName: collectionName,
+      columns: inferredColumns,
+      source: "inferred",
+    });
+  } catch (error) {
+    console.error("getTableColumns error:", error);
+    
+    return res.status(500).json({
+      success: false,
+      message: "Server error",
+    });
+  }
+};
+
+/* ------------------------- Helper Function for Insert Record ------------------------- */
+
+async function resolveTableColumns(db, tableName) {
+  const schemaDoc = await db
+    .collection("__table_schemas")
+    .findOne({ tableName });
+
+  if (schemaDoc?.columns?.length) {
+    return {
+      columns: schemaDoc.columns,
+      source: "metadata",
+    };
+  }
+
+  const inferred = await inferColumns(db, tableName);
+
+  return {
+    columns: inferred,
+    source: "inferred",
+  };
+}
+
+/* ------------------------- Validate Record Types ------------------------- */
+function validateRecordAgainstColumns(recordData, columns) {
+
+  console.log(recordData);
+  console.log(columns);
+  if (!columns?.length) return; // allow flexible insert
+
+  const columnMap = {};
+  columns.forEach((col) => {
+    columnMap[col.name] = col.type;
+  });
+
+  for (const [key, value] of Object.entries(recordData)) {
+    console.log(columnMap[key]);
+    if (!columnMap[key]) continue; // ignore unknown fields
+
+    const expectedType = columnMap[key];
+    console.log(`Validating field '${key}' with value '${value}' against expected type '${expectedType}'`);
+    console.log("actual type:", typeof value);
+    switch (expectedType) {
+
+      case "numeric":
+        // parseFloat handles strings, isFinite ensures it's not Infinity or NaN
+        if (typeof value !== "number" && (typeof value !== "string" || isNaN(parseFloat(value)))) {
+          throw new Error(`Field '${key}' must be numeric`);
+        }
+        break;
+
+      case "text":
+        if (typeof value !== "string") {
+          throw new Error(`Field '${key}' must be text`);
+        }
+        break;
+
+      case "boolean":
+        if (
+  ![true, false, "true", "false", "1", "0", 1, 0].includes(value)
+) {
+  throw new Error(`Field '${key}' must be boolean`);
+}
+        break;
+
+      case "date":
+        if (!(value instanceof Date) && isNaN(Date.parse(value))) {
+          throw new Error(`Field '${key}' must be a valid date`);
+        }
+        break;
+
+      case "array":
+        if (!Array.isArray(value)) {
+          throw new Error(`Field '${key}' must be an array`);
+        }
+        break;
+
+      case "object":
+        if (typeof value !== "object" || Array.isArray(value)) {
+          throw new Error(`Field '${key}' must be an object`);
+        }
+        break;
+
+      default:
+        break;
+    }
+  }
+}
+
+/* ------------------------- Check Empty Record ------------------------- */
+function isRecordCompletelyEmpty(recordData) {
+
+  if (!recordData || Object.keys(recordData).length === 0) {
+    return true;
+  }
+
+  return Object.values(recordData).every(value => {
+
+    if (value === null || value === undefined) return true;
+
+    if (typeof value === "string" && value.trim() === "") {
+      return true;
+    }
+
+    if (Array.isArray(value) && value.length === 0) {
+      return true;
+    }
+
+    if (typeof value === "object" &&
+        !Array.isArray(value) &&
+        Object.keys(value).length === 0) {
+      return true;
+    }
+
+    return false;
+  });
+}
+
+
+// export const insertRecord = async (req, res) => {
+//   let { tableName, dbName } = req.params;
+//   const recordData = { ...req.body };
+
+//   try {
+//     /* ------------------ Normalize Table Name ------------------ */
+//     tableName = tableName?.trim().toLowerCase();
+
+//     if (!tableName) {
+//       return res.status(400).json({ error: "Table name required" });
+//     }
+
+//     if (!tableName.startsWith("usr_")) {
+//       tableName = `usr_${tableName}`;
+//     }
+
+//     // Normalize table name same as createTable
+//     tableName = tableName.replace(/\s+/g, "_").toLowerCase();
+
+//     /* ------------------ Resolve Connection ------------------ */
+//     const connType = (req.headers["x-db-conn"] || "primary").toLowerCase();
+
+//     let connection;
+//     let db;
+
+//     if (connType === "primary") {
+//       connection = mongoose.connection;
+//       db = connection.db;
+//     } else {
+//       if (!secondaryConnection) {
+//         return res.status(500).json({
+//           error: "Secondary DB connection not available",
+//         });
+//       }
+
+//       if (!dbName) {
+//         return res.status(400).json({
+//           error: "dbName required for secondary connection",
+//         });
+//       }
+
+//       connection = secondaryConnection.useDb(dbName);
+//       db = connection.db;
+//     }
+
+//     /* ------------------ Field Security ------------------ */
+//     for (const key in recordData) {
+//       if (key.startsWith("$") || key.includes(".")) {
+//         return res.status(400).json({
+//           error: `Invalid field name detected: ${key}`,
+//         });
+//       }
+//     }
+
+//     /* ------------------ Prevent Empty Insert ------------------ */
+//     if (isRecordCompletelyEmpty(recordData)) {
+//       return res.status(400).json({
+//         error: "Record cannot be empty",
+//       });
+//     }
+
+//     /* ------------------ Check Table Schema from __table_schemas ------------------ */
+//     const schemaDoc = await db
+//       .collection("__table_schemas")
+//       .findOne({ tableName });
+
+//     let isSchemaLess = false;
+//     let columns = [];
+
+//     if (schemaDoc && schemaDoc.columns && schemaDoc.columns.length > 0) {
+//       // Schema-based table
+//       columns = schemaDoc.columns;
+//       isSchemaLess = false;
+//     } else {
+//       // Check if collection exists but has no schema (schema-less)
+//       const collections = await db.listCollections({ name: tableName }).toArray();
+      
+//       if (collections.length > 0) {
+//         // Collection exists without schema - schema-less mode
+//         isSchemaLess = true;
+//       } else {
+//         // Collection doesn't exist at all
+//         return res.status(404).json({
+//           error: `Table '${tableName}' does not exist. Please create it first.`,
+//         });
+//       }
+//     }
+
+//     /* ------------------ Handle Schema-based Tables ------------------ */
+//     if (!isSchemaLess && columns.length > 0) {
+//       /* ------------------ Validate Data Against Schema ------------------ */
+//       const validationError = validateRecordAgainstColumns(recordData, columns);
+      
+//       if (validationError) {
+//         return res.status(400).json({ error: validationError });
+//       }
+
+//       /* ------------------ Numeric ID Handling ------------------ */
+//       const idColumn = columns.find(
+//         (col) => col.name === "id" && col.type === "numeric"
+//       );
+
+//       if (idColumn && recordData.id === undefined) {
+//         recordData.id = await getNextId(tableName, db);
+//       }
+
+//       /* ------------------ Build Mongoose Schema ------------------ */
+//       const schema = buildMongooseSchema(columns);
+
+//       // Delete existing model to prevent OverwriteModelError
+//       if (connection.models[tableName]) {
+//         delete connection.models[tableName];
+//       }
+
+//       const Model = connection.model(tableName, schema, tableName);
+
+//       /* ------------------ Atomic Insert with Duplicate Check ------------------ */
+//       // Build unique criteria (exclude auto-generated fields and _id)
+//       const { createdAt, updatedAt, id, _id, ...uniqueCriteria } = recordData;
+//         console.log("HEllo")
+//       console.log(recordData);
+//       // Only check for duplicates if there are fields to compare
+//       if (Object.keys(uniqueCriteria).length === 0) {
+//         // No unique fields to check, just insert
+//         const newRecord = new Model(recordData);
+//         const savedRecord = await newRecord.save();
+
+//         return res.status(201).json({
+//           success: true,
+//           record: savedRecord,
+//         });
+//       }
+
+//       const result = await Model.findOneAndUpdate(
+//         uniqueCriteria,
+//         { $setOnInsert: recordData },
+//         {
+//           upsert: true,
+//           new: true,
+//           rawResult: true,
+//           setDefaultsOnInsert: true,
+//         }
+//       );
+
+//       if (result.lastErrorObject?.updatedExisting) {
+//         return res.status(409).json({
+//           success: false,
+//           message: "Duplicate record detected. Please insert new records.",
+//           existingRecord: result.value,
+//         });
+//       }
+
+//       return res.status(201).json({
+//         success: true,
+//         record: result.value,
+//       });
+//     }
+
+//     /* ------------------ Handle Schema-less Tables ------------------ */
+//     else {
+//       /* ------------------ Add Timestamps for Schema-less ------------------ */
+//       const now = new Date();
+
+//       if (!recordData.createdAt) {
+//         recordData.createdAt = now;
+//       }
+
+//       if (!recordData.updatedAt) {
+//         recordData.updatedAt = now;
+//       }
+
+//       /* ------------------ Direct MongoDB Insert for Schema-less ------------------ */
+//       const collection = db.collection(tableName);
+//       console.log("COLLE:"+collection);
+//       // Check for duplicates using native MongoDB
+//       const { _id, ...dataWithoutId } = recordData;
+
+//       if (Object.keys(dataWithoutId).length > 0) {
+//         // Build a query to check for existing records
+//         // Only check non-timestamp fields
+//         const { createdAt, updatedAt, ...checkFields } = dataWithoutId;
+
+//         if (Object.keys(checkFields).length > 0) {
+//           const existingRecord = await collection.findOne(checkFields);
+
+//           if (existingRecord) {
+//             return res.status(409).json({
+//               success: false,
+//               message: "Duplicate record detected. Please insert new records.",
+//               existingRecord,
+//             });
+//           }
+//         }
+//       }
+
+//       // Insert the record
+//       const insertResult = await collection.insertOne(recordData);
+
+//       // Fetch the inserted record
+//       const insertedRecord = await collection.findOne({
+//         _id: insertResult.insertedId,
+//       });
+
+//       return res.status(201).json({
+//         success: true,
+//         record: insertedRecord,
+//       });
+//     }
+//   } catch (err) {
+//     console.error("insertRecord error:", err);
+
+//     /* ------------------ Handle Specific Errors ------------------ */
+//     if (err.name === "ValidationError") {
+//       return res.status(400).json({
+//         error: "Validation failed",
+//         details: err.message,
+//       });
+//     }
+
+//     if (err.name === "StrictModeError") {
+//       return res.status(400).json({
+//         error: "Schema validation failed",
+//         details: err.message,
+//       });
+//     }
+
+//     if (err.code === 11000) {
+//       // MongoDB duplicate key error
+//       return res.status(409).json({
+//         error: "Duplicate key error",
+//         details: err.message,
+//       });
+//     }
+
+//     if (err.name === "MongoServerError" || err.name === "MongoError") {
+//       return res.status(500).json({
+//         error: "Database operation failed",
+//         details: process.env.NODE_ENV === "development" ? err.message : undefined,
+//       });
+//     }
+
+//     return res.status(500).json({
+//       error: "Failed to insert record due to a system error.",
+//       details: process.env.NODE_ENV === "development" ? err.message : undefined,
+//     });
+//   }
+// };
+
+
+
+export const getDbConnection = (req) => {
+
+
+  const connType = (req.headers["x-db-conn"] || "primary").toLowerCase();
+  console.log("Connection type requested:", connType);
+  if (connType === "secondary") {
+    return secondaryConnection.db;
+  }
+
+  return mongoose.connection.db;
+};
+
+
+export const ensureSchemaCollection = async (db) => {
+  try {
+    const collectionName = "__table_schemas";
+
+    /* ---------- Check Collection Exists ---------- */
+    const exists = await db
+      .listCollections({ name: collectionName })
+      .hasNext();
+
+    /* ---------- Create If Missing ---------- */
+    if (!exists) {
+      await db.createCollection(collectionName);
+
+      console.log(`✅ Created collection: ${collectionName}`);
+    }
+
+    /* ---------- Ensure Unique Index ---------- */
+    await db.collection(collectionName).createIndex(
+      { tableName: 1 },
+      { unique: true }
+    );
+
+  } catch (err) {
+    console.error("ensureSchemaCollection error:", err.message);
+    throw err;
+  }
+};
+
+
+
+
+
+
+/* -------------------------------------------------- */
+/* TYPE VALIDATION                                    */
+/* -------------------------------------------------- */
+const typeValidators = {
+  text: (v) => typeof v === "string",
+  numeric: (v) => typeof v === "number" && !isNaN(v),
+  boolean: (v) => typeof v === "boolean",
+  timestamp: (v) => v instanceof Date && !isNaN(v),
+  json: (v) => typeof v === "object" && v !== null,
+  email: (v) =>
+    typeof v === "string" &&
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+  url: (v) =>
+    typeof v === "string" &&
+    /^(https?:\/\/)?([\w\d-]+\.)+[\w]{2,}(\/.*)?$/i.test(v),
+  phone: (v) =>
+    typeof v === "string" &&
+    /^\+?\d{7,15}$/.test(v),
+};
+
+
+
+
+
+
+/* -------------------------------------------------- */
+/* INSERT RECORD CONTROLLER                           */
+/* -------------------------------------------------- */
+export const insertRecord = async (req, res) => {
+  try {
+    /* ------------------ API KEY AUTH ------------------ */
+    const apiKey = req.headers["x-api-key"];
+
+    if (!apiKey || apiKey !== process.env.INTERNAL_API_KEY) {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: "Invalid or missing API key",
+      });
+    }
+
+    /* ------------------ INPUT ------------------ */
+    let { tableName } = req.params;
+    const recordData = { ...req.body };
+
+    if (!tableName || typeof tableName !== "string") {
+      return res.status(400).json({ error: "Invalid table name" });
+    }
+
+    if (isRecordCompletelyEmpty(recordData)) {
+      return res.status(400).json({
+        error: "Record cannot be empty",
+      });
+    }
+
+    /* ------------------ NORMALIZE TABLE NAME ------------------ */
+    tableName = tableName.trim().toLowerCase();
+    if (!tableName.startsWith("usr_")) {
+      tableName = `usr_${tableName}`;
+    }
+
+    /* ------------------ DB CONNECTION ------------------ */
+    const db = mongoose.connection.db;
+
+
+    await ensureSchemaCollection(db);
+
+    const schemaCollection = db.collection("__table_schemas");
+    const dataCollection = db.collection(tableName);
+
+    /* ------------------ LOAD / CREATE SCHEMA ------------------ */
+    let tableSchema = await schemaCollection.findOne({ tableName });
+    
+    if (!tableSchema || tableSchema.columns.length === 0) {
+      console.log("Inferred columns for new table1");
+      const inferredColumns = inferColumns(db, tableName);
+      console.log("Inferred columns for new table:", inferredColumns);
+      await schemaCollection.insertOne({
+        tableName,
+        columns: inferredColumns,
+        version: 1,
+        createdAt: new Date(),
+      });
+
+      tableSchema = await schemaCollection.findOne({ tableName });
+    }
+
+    if (!tableSchema?.columns?.length) {
+      return res.status(500).json({
+        error: "Table schema is invalid or corrupted",
+      });
+    }
+
+    /* ------------------ VALIDATE RECORD ------------------ */
+    // Enforces:
+    // - required fields
+    // - optional fields
+    // - type correctness
+    validateRecordAgainstColumns(recordData, tableSchema.columns);
+     console.log("Validated")
+    /* ------------------ DUPLICATE PREVENTION ------------------ */
+    const { _id, createdAt, updatedAt, ...dedupeFields } = recordData;
+
+    if (Object.keys(dedupeFields).length > 0) {
+      const existingRecord = await dataCollection.findOne(dedupeFields);
+
+      if (existingRecord) {
+        return res.status(409).json({
+          success: false,
+          message: "Please insert new record.",
+          record: existingRecord,
+        });
+      }
+    }
+
+    /* ------------------ INSERT ------------------ */
+    const insertPayload = {
+      ...recordData,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const result = await dataCollection.insertOne(insertPayload);
+
+    return res.status(201).json({
+      success: true,
+      record: {
+        _id: result.insertedId,
+        ...insertPayload,
+      },
+    });
+  } catch (err) {
+    console.error("insertRecord error:", err);
+    console.error(JSON.stringify(err));
+    return res.status(500).json({
+      success: false,
+      message: err.message || "Server error",
+    });
+  }
+};
+
+
+
+
+
+export const getRecords = async (req, res) => {
+  const { tableName } = req.params;
+
+  if (!tableName?.trim()) {
+    return res.status(400).json({ error: "Table name is required" });
+  }
+
+  try {
+    const conn = mongoose.connection;
+    const db = conn.db;
+
+    // Fetch table schema
+    const tableSchema = await db
+      .collection("__table_schemas")
+      .findOne({ tableName });
+
+    if (!tableSchema) {
+      return res.status(404).json({ error: "Table schema not found" });
+    }
+
+    const schemaColumns = tableSchema.columns || [];
+
+    // Dynamic model (no strict schema)
+    const schema = new mongoose.Schema({}, { strict: false });
+    const Model =
+      conn.models[tableName] || conn.model(tableName, schema, tableName);
+
+    const records = await Model.find({}).lean();
+
+    return res.json({ records, columns: schemaColumns });
+  } catch (err) {
+    console.error("getRecords error:", err);
+    return res.status(500).json({ error: "Failed to fetch records" });
+  }
+};
+
+// export const getRecords = async (req, res) => {
+//   const { tableName } = req.params;
+
+//   if (!tableName || !tableName.trim()) {
+//     return res.status(400).json({ error: "Table name is required" });
+//   }
+
+//   try {
+//     const conn = mongoose.connection;
+
+//     // Dynamic model (no strict schema)
+//     const schema = new mongoose.Schema({}, { strict: false });
+//     const Model =
+//       conn.models[tableName] || conn.model(tableName, schema, tableName);
+
+//     const records = await Model.find({}).lean();
+
+//     return res.json(records);
+//   } catch (err) {
+//     console.error("getRecords error:", err);
+//     return res.status(500).json({ error: "Failed to fetch records" });
+//   }
+// };
+
+/* ------------------- Update Record ------------------- */
+export const updateRecord = async (req, res) => {
+  const { tableName, recordId } = req.params;
+  const updateData = req.body;
+
+  if (!tableName || !recordId)
+    return res.status(400).json({ error: "Table name and record ID required" });
+
+  try {
+    const conn = mongoose.connection;
+    const schema = new mongoose.Schema({}, { strict: false });
+    const Model =
+      conn.models[tableName] || conn.model(tableName, schema, tableName);
+
+    const updated = await Model.findByIdAndUpdate(recordId, updateData, {
+      new: true,
+    });
+    if (!updated) return res.status(404).json({ error: "Record not found" });
+
+    res.json({ success: true, record: updated });
+  } catch (err) {
+    console.error("updateRecord error:", err);
+    res.status(500).json({ error: "Failed to update record" });
+  }
+};
+
+/* ------------------- Delete Record ------------------- */
+export const deleteRecord = async (req, res) => {
+  const { tableName, recordId } = req.params;
+
+  if (!tableName || !recordId)
+    return res.status(400).json({ error: "Table name and record ID required" });
+
+  try {
+    const conn = mongoose.connection;
+    const schema = new mongoose.Schema({}, { strict: false });
+    const Model =
+      conn.models[tableName] || conn.model(tableName, schema, tableName);
+
+    const deleted = await Model.findByIdAndDelete(recordId);
+    if (!deleted) return res.status(404).json({ error: "Record not found" });
+
+    res.json({ success: true, message: "Record deleted" });
+  } catch (err) {
+    console.error("deleteRecord error:", err);
+    res.status(500).json({ error: "Failed to delete record" });
+  }
+};
+
+/* ------------------- Delete Table ------------------- */
+export const deleteTable = async (req, res) => {
+  const { tableName } = req.params;
+
+  if (!tableName?.trim()) {
+    return res.status(400).json({ error: "Table name is required" });
+  }
+
+  try {
+    const db = mongoose.connection.db;
+    const conn = mongoose.connection;
+
+    // Check existence
+    const exists = await db.listCollections({ name: tableName }).toArray();
+    if (!exists.length) {
+      return res.status(404).json({ error: "Table not found" });
+    }
+
+    // Drop collection
+    await db.collection(tableName).drop();
+
+    // Remove schema metadata (safe)
+    await db
+      .collection("__table_schemas")
+      .deleteOne({ tableName })
+      .catch(() => {});
+
+    // Remove mongoose model safely
+    if (conn.models[tableName]) {
+      delete conn.models[tableName];
+    }
+
+    return res.json({
+      success: true,
+      message: "Table deleted successfully",
+    });
+  } catch (err) {
+    console.error("deleteTable error:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Failed to delete table",
+    });
+  }
+};
+
+/* ------------------- Rename Table ------------------- */
+export const renameTable = async (req, res) => {
+  const { tableName } = req.params;
+  let { newName } = req.body;
+
+  if (!tableName?.trim()) {
+    return res.status(400).json({ error: "Original table name required" });
+  }
+
+  if (!newName?.trim()) {
+    return res.status(400).json({ error: "New table name required" });
+  }
+
+  newName = newName.trim();
+  newName = `usr_${newName.replace(/\s+/g, "_").toLowerCase()}`;
+  try {
+    const db = mongoose.connection.db;
+    const conn = mongoose.connection;
+
+    // Check original exists
+    const existing = await db.listCollections({ name: tableName }).toArray();
+    if (!existing.length) {
+      return res.status(404).json({ error: "Table not found" });
+    }
+
+    // Check conflict
+    const conflict = await db.listCollections({ name: newName }).toArray();
+    if (conflict.length) {
+      return res.status(400).json({ error: "New table name already exists" });
+    }
+
+    // ✅ Correct rename
+    await db.collection(tableName).rename(newName);
+
+    // Update schema metadata
+    await db
+      .collection("__table_schemas")
+      .updateOne({ tableName }, { $set: { tableName: newName } });
+
+    // Fix mongoose model cache
+    if (conn.models[tableName]) {
+      delete conn.models[tableName];
+    }
+
+    return res.json({
+      success: true,
+      message: "Table renamed successfully",
+    });
+  } catch (err) {
+    console.error("renameTable error:", err);
+    return res.status(500).json({
+      success: false,
+      error: "Failed to rename table",
+    });
+  }
+};
+
+/**
+ * Executes an advanced query on a dynamic collection
+ * @param {string} collectionName - Name of the usr_ table
+ * @param {object} queryObject - Contains filters, projection, sort, and limit
+ */
+
+export const retrieveData = async (req, res) => {
+  try {
+    const apiKey = req.headers["x-api-key"];
+
+    if (!apiKey || apiKey !== process.env.INTERNAL_API_KEY) {
+      return res.status(401).json({
+        error: "Unauthorized",
+        message: "Invalid or missing API key",
+      });
+    }
+    const { collectionName } = req.params;
+    const { filters, projection, sort, limit } = req.body;
+
+    // Validate collection name (prevent injection)
+    if (!collectionName || typeof collectionName !== "string") {
+      return res.status(400).json({
+        success: false,
+        error: "Invalid collection name",
+      });
+    }
+
+    // 1. Build the MongoDB Query Object sequentially
+    let mongoQuery = {};
+
+    if (filters && Array.isArray(filters) && filters.length > 0) {
+      console.log("Filters:", filters);
+
+      // Validate first filter
+      if (!isValidFilter(filters[0])) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid filter format",
+        });
+      }
+
+      // Start with the first filter as the base
+      mongoQuery = buildMongoCondition(filters[0]);
+
+      // Iterate through subsequent filters and wrap the query based on logicalOp
+      for (let i = 1; i < filters.length; i++) {
+        const currentFilter = filters[i];
+        const prevLogicalOp = filters[i - 1].logicalOp; // Connector from previous row
+
+        if (!isValidFilter(currentFilter)) {
+          return res.status(400).json({
+            success: false,
+            error: `Invalid filter at index ${i}`,
+          });
+        }
+
+        const currentCondition = buildMongoCondition(currentFilter);
+
+        if (prevLogicalOp === "OR") {
+          mongoQuery = { $or: [mongoQuery, currentCondition] };
+        } else {
+          // Default to AND
+          mongoQuery = { $and: [mongoQuery, currentCondition] };
+        }
+      }
+    }
+
+    // 2. Build Projection Object (Field Selection)
+    const projectionObject = {};
+    if (projection && Array.isArray(projection) && projection.length > 0) {
+      // Validate projection fields
+      const validProjection = projection.every(
+        (field) => typeof field === "string" && field.trim().length > 0,
+      );
+
+      if (!validProjection) {
+        return res.status(400).json({
+          success: false,
+          error: "Invalid projection fields",
+        });
+      }
+
+      projection.forEach((field) => {
+        const trimmedField = field.trim();
+        if (trimmedField) {
+          projectionObject[trimmedField] = 1;
+        }
+      });
+
+      // Hide default _id if not explicitly requested
+      if (!projection.includes("_id")) {
+        projectionObject["_id"] = 0;
+      }
+    }
+
+    // 3. Validate and sanitize sort object
+    let sortObject = {};
+    if (sort && typeof sort === "object" && Object.keys(sort).length > 0) {
+      // Validate sort values are only 1 or -1
+      for (const [key, value] of Object.entries(sort)) {
+        if (value !== 1 && value !== -1) {
+          return res.status(400).json({
+            success: false,
+            error: "Sort values must be 1 or -1",
+          });
+        }
+        sortObject[key] = value;
+      }
+    }
+
+    // 4. Validate limit
+    const limitValue = parseInt(limit) || 100;
+    if (limitValue < 1 || limitValue > 10000) {
+      return res.status(400).json({
+        success: false,
+        error: "Limit must be between 1 and 10000",
+      });
+    }
+
+    const db = mongoose.connection.db;
+
+
+    // Check if collection exists
+    const collections = await db
+      .listCollections({ name: collectionName })
+      .toArray();
+    if (collections.length === 0) {
+      return res.status(404).json({
+        success: false,
+        error: `Collection '${collectionName}' not found`,
+      });
+    }
+
+    const docs = await db
+      .collection(collectionName)
+      .find(mongoQuery)
+      .project(projectionObject)
+      .sort(sortObject)
+      .limit(limitValue)
+      .toArray();
+    console.log(docs);
+    return res.status(200).json({
+      success: true,
+      data: docs,
+      count: docs.length,
+    });
+  } catch (error) {
+    console.error("Query Error:", error);
+    return res.status(500).json({
+      success: false,
+      error: error.message || "Internal server error",
+    });
+  }
+};
+
+/**
+ * Validate filter object structure
+ */
+function isValidFilter(filter) {
+  return (
+    filter &&
+    typeof filter === "object" &&
+    typeof filter.column === "string" &&
+    filter.column.trim().length > 0 &&
+    typeof filter.operator === "string"
+  );
+}
+
+/**
+ * Helper: Smart type detection and casting
+ */
+function smartCast(value) {
+  if (value === null || value === undefined) {
+    return value;
+  }
+
+  const strValue = String(value).trim();
+
+  // Check for boolean
+  if (strValue.toLowerCase() === "true") return true;
+  if (strValue.toLowerCase() === "false") return false;
+
+  // Check for null
+  if (strValue.toLowerCase() === "null") return null;
+
+  // Check for number (integer or float)
+  // Only cast if the ENTIRE string is a valid number
+  if (/^-?\d+(\.\d+)?$/.test(strValue)) {
+    const num = Number(strValue);
+    if (!isNaN(num)) {
+      return num;
+    }
+  }
+
+  // Return as string (original value)
+  return value;
+}
+
+/**
+ * Helper: Converts a single filter row into MongoDB syntax with proper type casting
+ */
+function buildMongoCondition(f) {
+  const col = f.column.trim();
+  const op = f.operator;
+  let val = f.value;
+
+  // Handle undefined/null values
+  if (val === undefined || val === null) {
+    val = "";
+  }
+  // --- Specialized Phone Number Logic ---
+  // We check if the column is 'p_num' to apply the formatting-tolerant logic
+  const isPhoneField = col === "p_num";
+
+  switch (op) {
+    // Equality operators - use smart casting
+    case "equals":
+      if (isPhoneField) {
+        // 1. Strip all non-digits from user input (e.g., "+1-555" -> "1555")
+        const digits = String(val).replace(/\D/g, "");
+
+        if (digits.length > 0) {
+          // 2. Create a regex that allows any formatting between digits
+          // Example: "123" becomes "^[^\d]*1[^\d]*2[^\d]*3[^\d]*$"
+          const fuzzyDigits = digits.split("").join("[^\\d]*");
+          return {
+            [col]: { $regex: `^[^\\d]*${fuzzyDigits}[^\\d]*$`, $options: "i" },
+          };
+        }
+      }
+      return { [col]: { $eq: smartCast(val) } };
+
+    case "notEquals":
+      return { [col]: { $ne: smartCast(val) } };
+
+    // Comparison operators - force number conversion
+    case "greaterThan":
+      return { [col]: { $gt: Number(val) } };
+
+    case "greaterOrEqual":
+      return { [col]: { $gte: Number(val) } };
+
+    case "lessThan":
+      return { [col]: { $lt: Number(val) } };
+
+    case "lessOrEqual":
+      return { [col]: { $lte: Number(val) } };
+
+    // String operators - keep as string
+    case "contains":
+      return { [col]: { $regex: String(val), $options: "i" } };
+
+    case "startsWith":
+      return {
+        [col]: { $regex: `^${escapeRegex(String(val))}`, $options: "i" },
+      };
+
+    case "endsWith":
+      return {
+        [col]: { $regex: `${escapeRegex(String(val))}$`, $options: "i" },
+      };
+
+    case "regex":
+      try {
+        return { [col]: { $regex: String(val) } };
+      } catch (e) {
+        // Invalid regex, return no match
+        return { [col]: { $regex: /(?!)/ } }; // Regex that matches nothing
+      }
+
+    // Array operators
+    case "in": {
+      const arr = String(val)
+        .split(",")
+        .map((s) => smartCast(s.trim()));
+      return { [col]: { $in: arr } };
+    }
+
+    case "nin": {
+      const arr = String(val)
+        .split(",")
+        .map((s) => smartCast(s.trim()));
+      return { [col]: { $nin: arr } };
+    }
+
+    case "all": {
+      const arr = String(val)
+        .split(",")
+        .map((s) => smartCast(s.trim()));
+      return { [col]: { $all: arr } };
+    }
+
+    case "size":
+      return { [col]: { $size: parseInt(val) || 0 } };
+
+    // Existence operators
+    case "exists": {
+      const existsVal = String(val).toLowerCase() === "true";
+      return { [col]: { $exists: existsVal } };
+    }
+
+    case "isEmpty":
+      return {
+        $or: [{ [col]: "" }, { [col]: null }, { [col]: { $exists: false } }],
+      };
+
+    case "isNotEmpty":
+      return {
+        $and: [
+          { [col]: { $ne: "" } },
+          { [col]: { $ne: null } },
+          { [col]: { $exists: true } },
+        ],
+      };
+
+    // Type checking
+    case "isNumber":
+      return { [col]: { $type: "number" } };
+
+    case "isString":
+      return { [col]: { $type: "string" } };
+
+    case "isBoolean":
+      return { [col]: { $type: "bool" } };
+
+    case "isArray":
+      return { [col]: { $type: "array" } };
+
+    case "isObject":
+      return { [col]: { $type: "object" } };
+
+    default:
+      // Fallback: treat as equals with smart casting
+      return { [col]: { $eq: smartCast(val) } };
+  }
+}
+
+/**
+ * Escape special regex characters
+ */
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Bulk insert rows into a MongoDB collection
+ * POST /tables/:tableName/bulk-insert
+ */
+
+// POST /bulk-insert/:tableName
+export const bulkInsert = async (req, res) => {
+  const { tableName } = req.params;
+
+  try {
+    let records = req.body;
+
+    if (!records || (Array.isArray(records) && records.length === 0)) {
+      return res
+        .status(400)
+        .json({ success: false, error: "No records found in CSV/JSON" });
+    }
+
+    // If body is string, parse as CSV
+    if (typeof records === "string") {
+      const parsed = parse(records, {
+        header: true,
+        skipEmptyLines: true,
+        trim: true,
+      });
+      records = parsed.data;
+      if (!records || records.length === 0) {
+        return res
+          .status(400)
+          .json({ success: false, error: "No records found in CSV" });
+      }
+    }
+
+    const collection = mongoose.connection.collection(tableName);
+
+    const normalize = (str) => str.trim().toLowerCase();
+
+    const rawFields = Object.keys(records[0]).filter(
+      (k) => !["_id", "__v"].includes(k),
+    );
+    const normalizedFieldsMap = {};
+    rawFields.forEach((field) => {
+      normalizedFieldsMap[normalize(field)] = field;
+    });
+
+    const preparedRows = records.map((row) => {
+      const normalizedRow = {};
+      Object.entries(row).forEach(([key, val]) => {
+        normalizedRow[normalize(key)] =
+          val !== undefined && val !== "" ? val : null;
+      });
+
+      const rowData = {};
+      Object.entries(normalizedFieldsMap).forEach(
+        ([normalizedField, originalField]) => {
+          rowData[originalField] = normalizedRow[normalizedField] ?? null;
+        },
+      );
+
+      return rowData;
+    });
+
+    const BATCH_SIZE = 1000;
+    let totalInserted = 0;
+    for (let i = 0; i < preparedRows.length; i += BATCH_SIZE) {
+      const batch = preparedRows.slice(i, i + BATCH_SIZE);
+      const result = await collection.insertMany(batch, { ordered: false });
+      totalInserted += result.insertedCount;
+    }
+
+    return res.json({
+      success: true,
+      message: `${totalInserted} rows inserted successfully`,
+    });
+  } catch (err) {
+    console.error("Bulk Insert Error:", err);
+    return res
+      .status(500)
+      .json({ success: false, error: err.message || "Failed to insert rows" });
+  }
+};

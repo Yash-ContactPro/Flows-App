@@ -1,0 +1,82 @@
+<script type="text/javascript">
+    RED.nodes.registerType('sinch-set-attribute', {
+        category: 'Session',
+        color: '#EDA9A4',
+        defaults: {
+            name: { value: "" },
+            attributeKey: { value: "", required: true },
+            valueType: { value: "str" }, // str, msg, flow, global
+            attributeValue: { value: "", required: true }
+        },
+        inputs: 1,
+        outputs: 1,
+        icon: "font-awesome/fa-tag",
+        label: function () {
+            return this.name || "Set Attribute";
+        },
+        paletteLabel: function () {
+            return "Set Attribute";
+        },
+        oneditprepare: function () {
+            const $attr = $("#node-input-attributeKey");
+            const $value = $("#node-input-attributeValue");
+
+            // Initialize typedInput for the value field
+            $value.typedInput({
+                type: this.valueType || "str",
+                types: ["str", "msg", "flow", "global"],
+                typeField: "#node-input-valueType"
+            });
+
+            if (!$attr.val()) {
+                $attr.val(""); // ensure placeholder state
+            }
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="sinch-set-attribute">
+    <div class="form-row">
+        <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-input-name">
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-attributeKey"><i class="fa fa-key"></i> Attribute</label>
+        <select id="node-input-attributeKey">
+            <option value="" selected disabled>Select attribute</option>
+            <option value="conversationLanguage">Conversation Language</option>
+        </select>
+    </div>
+
+    <div class="form-row">
+        <label for="node-input-attributeValue"><i class="fa fa-pencil"></i> Value</label>
+        <input type="hidden" id="node-input-valueType">
+        <input type="text" id="node-input-attributeValue" style="width: 70%;">
+    </div>
+</script>
+
+<script type="text/html" data-help-name="sinch-set-attribute">
+    <p>Sets a specific attribute in the message payload.</p>
+    
+    <h3>Details</h3>
+    <p>This node allows you to set session attributes with values from different sources:</p>
+    <ul>
+        <li><b>string</b> - A static string value</li>
+        <li><b>msg.</b> - Value from the message object</li>
+        <li><b>flow.</b> - Value from flow context</li>
+        <li><b>global.</b> - Value from global context</li>
+    </ul>
+    
+    <h3>Inputs</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">object</span></dt>
+        <dd>The message payload containing session data.</dd>
+    </dl>
+    
+    <h3>Outputs</h3>
+    <dl class="message-properties">
+        <dt>payload <span class="property-type">object</span></dt>
+        <dd>The message payload with the updated attribute.</dd>
+    </dl>
+</script>

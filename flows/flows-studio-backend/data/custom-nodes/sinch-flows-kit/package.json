@@ -1,0 +1,34 @@
+{
+    "name": "sinch-flows-kit",
+    "version": "1.0.0",
+    "private": true,
+    "description": "Custom Node-RED nodes package for Sinch Conversation API and Contact Pro (CPro) with Redis-based session management functionality.",
+    "node-red": {
+        "version": ">=4.0.0",
+        "nodes": {
+            "sinch-received-message": "src/nodes/received-message/received-message.js",
+            "sinch-message": "src/nodes/message/message.js",
+            "sinch-send": "src/nodes/send/send.js",
+            "sinch-events": "src/nodes/events/events.js",
+            "sinch-start-conversation": "src/nodes/start-conversation/start-conversation.js",
+            "sinch-template": "src/nodes/template/template.js",
+            "sinch-api": "src/apis/index.js",
+            "sinch-get-attribute": "src/nodes/get-attribute/get-attribute.js",
+            "sinch-set-attribute": "src/nodes/set-attribute/set-attribute.js",
+            "sinch-channel-router": "src/nodes/channel-router/channel-router.js",
+            "cpro-config": "src/configuration-nodes/cpro/cpro-config.js",
+            "cpro-forward": "src/nodes/cpro-forward/cpro-forward.js",
+            "cpro-receive": "src/nodes/cpro-receive/cpro-receive.js",
+            "cpro-event": "src/nodes/cpro-event/cpro-event.js",
+            "insert-data": "src/nodes/insert-data/insert-data.js",
+            "retrieve-data": "src/nodes/retrieve-data/retrieve-data.js"
+        }
+    },
+    "dependencies": {
+        "got": "11.8.1",
+        "mustache": "4.2.0",
+        "ioredis": "^5.9.1",
+        "axios": "^1.13.2",
+        "mongoose": "^9.2.0"
+    }
+}

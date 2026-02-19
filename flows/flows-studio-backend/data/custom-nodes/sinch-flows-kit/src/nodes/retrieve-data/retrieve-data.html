@@ -1,0 +1,1448 @@
+<script type="text/javascript">
+  /**
+   * ============================================================
+   * RETRIEVE DATA NODE - EDITOR UI CONTROLLER
+   * ============================================================
+   * 
+   * This script handles the Node-RED editor interface for the retrieve-data node.
+   * Responsibilities:
+   *   - Provides a visual query builder for constructing database queries
+   *   - Loads available collections and their column schemas from the runtime
+   *   - Manages filter conditions with AND/OR operators
+   *   - Handles field selection, sorting, and result limiting
+   *   - Validates configuration before saving
+   *   - Manages drag-and-drop reordering of filter conditions
+   *   - Detects and prevents duplicate filter configurations
+   */
+  RED.nodes.registerType("retrieve-data", {
+    category: "Flows Tables",
+    color: "#47B39C",
+    defaults: {
+      name: { value: "" },
+      collection: { value: "", required: true },
+      queryMode: { value: "simple" },
+      filters: { value: [] },
+      logicalOperator: { value: "AND" },
+      sortField: { value: "" },
+      sortOrder: { value: "asc" },
+      limit: { value: 100 },
+      selectFields: { value: [] },
+    },
+    inputs: 1,
+    outputs: 2,
+    inputLabels: ["Input"],
+    outputLabels: ["Data", "Error"],
+    icon: "db.png",
+    paletteLabel: "Retrieve Data",
+    label: function () {
+      return this.name || "Retrieve Data";
+    },
+    /**
+     * ============================================================
+     * EDITOR INITIALIZATION - oneditprepare()
+     * ============================================================
+     * Called when the node editor dialog opens.
+     * Initializes all UI controls, loads data from the server,
+     * binds event handlers, and sets up real-time validation.
+     */
+    oneditprepare: function () {
+      const node = this;
+      const $collectionSelect = $("#node-input-collection");
+      const $status = $("#collection-status");
+      const $fieldSearch = $("#field-search");
+      const $fieldsToggleAll = $("#fields-select-all");
+      const $fieldsContainer = $("#fields-checkbox-container");
+      const $filtersContainer = $("#filters-container");
+      const $addFilterBtn = $("#add-filter-btn"); // Reference to button
+      let duplicateState = false;
+      let tablesCache = null;
+
+      let currentFields = [];
+
+      // Select the Editor Action Buttons
+      const $doneBtn = $(".node-dialog-ok");
+      const $cancelBtn = $(".node-dialog-cancel");
+
+      /**
+       * ============================================================
+       * EDITOR BUTTON STATE MANAGEMENT
+       * ============================================================
+       * Disable/enable the OK and Cancel buttons during async operations.
+       * Prevents user from closing dialog while data is loading.
+       */
+      function setButtonsState(disabled) {
+        if (disabled) {
+          $doneBtn.prop("disabled", true).css("opacity", 0.5);
+          $cancelBtn.prop("disabled", true).css("opacity", 0.5);
+        } else {
+          $doneBtn.prop("disabled", false).css("opacity", 1);
+          $cancelBtn.prop("disabled", false).css("opacity", 1);
+        }
+      }
+
+      /**
+       * ============================================================
+       * LABEL FORMATTING UTILITY
+       * ============================================================
+       * Converts machine-friendly field names (snake_case) to human-readable labels.
+       * Example: "user_email" → "User Email"
+       */
+      function formatLabel(name) {
+        if (!name) return "";
+        return name.replace(/_/g, " ").replace(/\b\w/g, (l) => l.toUpperCase());
+      }
+
+      /**
+       * ============================================================
+       * OPERATOR-SPECIFIC INPUT PLACEHOLDERS
+       * ============================================================
+       * Provides context-sensitive placeholder text in filter value inputs.
+       * Guides users on what format to enter based on their selected operator.
+       */
+      const operatorPlaceholders = {
+        equals: "Value...",
+        notEquals: "Value...",
+        contains: "Part of text...",
+        regex: "e.g. ^[A-Z].*",
+        in: "val1, val2, val3...",
+        nin: "val1, val2, val3...",
+        all: "val1, val2, val3...",
+        size: "Enter a number...",
+        exists: "Enter true or false",
+        isEmpty: "No value needed",
+        isNotEmpty: "No value needed",
+      };
+
+      /**
+       * ============================================================
+       * FILTER ROW DRAG-AND-DROP
+       * ============================================================
+       * Initialize jQuery Sortable for reordering filter conditions.
+       * Users can drag filters by the handle to change their order.
+       */
+      $filtersContainer.sortable({
+        axis: "y",
+        handle: ".filter-drag-handle",
+        cursor: "move",
+        update: function (event, ui) {
+          updateFilterNumbers();
+          validateDuplicates();
+        },
+      });
+
+      /**
+       * ============================================================
+       * UPDATE STATISTICS DISPLAY
+       * ============================================================
+       * Refreshes the summary cards showing:
+       *   - Number of active filters
+       *   - Selected sort field and order
+       *   - Number of selected output fields
+       *   - Maximum records limit
+       */
+      function updateStats() {
+        const rowCount = $(".filter-row").length;
+        $("#filter-count").text(rowCount);
+        const limit = $("#node-input-limit").val() || 0;
+        $("#limit-value").text(limit > 0 ? limit : "All");
+        const selectedFieldsCount = $(".field-checkbox:checked").length;
+        $(".stat-card.fields .stat-value").text(
+          selectedFieldsCount > 0 ? selectedFieldsCount : "All",
+        );
+        const sortField = $("#node-input-sortField").val();
+        const sortOrder = $("#node-input-sortOrder").val();
+        $("#sort-status").text(
+          sortField ? `${formatLabel(sortField)} (${sortOrder})` : "-",
+        );
+      }
+
+      /**
+       * ============================================================
+       * DUPLICATE FILTER DETECTION
+       * ============================================================
+       * Scans all filter rows and identifies exact duplicates.
+       * A duplicate has identical: column, operator, valueType, and value.
+       * Marks duplicates visually and disables the "Add Condition" button.
+       */
+      function validateDuplicates() {
+        const seen = new Set();
+        let duplicateFound = false;
+
+        $(".filter-row").each(function () {
+          const $row = $(this);
+          const col = $row.find(".filter-column-select").val();
+          const op = $row.find(".filter-operator-select").val();
+          const val = $row.find(".filter-value-input").val().trim();
+          const valueType = $row.find(".filter-value-type-select").val();
+
+          if (col && op) {
+            // Create a unique signature for this filter
+            const signature = `${col}|${op}|${valueType}|${val}`;
+            if (seen.has(signature)) {
+              // This is a duplicate
+              duplicateFound = true;
+              $row.css({ border: "1px solid #d9534f", background: "#fff5f5" });
+              $row.find(".filter-number").css("background", "red");
+            } else {
+              // First occurrence of this filter
+              seen.add(signature);
+              $row.css({ border: "", background: "" });
+              $row.find(".filter-number").css("background", "");
+            }
+          }
+        });
+
+        // Update the "Add Filter" button state based on duplicate status
+        if (duplicateFound) {
+          $addFilterBtn
+            .prop("disabled", true)
+            .css({ opacity: "0.5", cursor: "not-allowed" })
+            .attr("title", "Duplicate filter detected");
+
+          // Only notify user once when duplicates are first discovered
+          if (!duplicateState) {
+            RED.notify(
+              "Duplicate filter detected! Please resolve before adding more.",
+              "warning",
+            );
+            duplicateState = true;
+          }
+        } else {
+          // No duplicates found
+          $addFilterBtn
+            .prop("disabled", false)
+            .css({ opacity: "1", cursor: "pointer" })
+            .removeAttr("title");
+
+          // Reset notification state when duplicates are resolved
+          duplicateState = false;
+        }
+
+        return duplicateFound;
+      }
+
+      /**
+       * ============================================================
+       * TAB NAVIGATION
+       * ============================================================
+       * Switches between Filters, Fields, Sort, and Limit tabs.
+       * Only one tab is visible at a time.
+       */
+      $(".query-tabs .tab-btn").click(function () {
+        const tab = $(this).data("tab");
+        $(".query-tabs .tab-btn").removeClass("active");
+        $(this).addClass("active");
+        $(".tab-content").hide();
+        $(`#${tab}-tab`).show();
+      });
+
+      /**
+       * ============================================================
+       * STAT CARD UPDATE LISTENERS
+       * ============================================================
+       * Refresh statistics display when user changes limit, sort, or sort order.
+       */
+      $(document).on(
+        "change",
+        "#node-input-limit, #node-input-sortField, #node-input-sortOrder",
+        updateStats,
+      );
+
+      /**
+       * ============================================================
+       * OPERATOR-BASED PLACEHOLDER & DISABLE LOGIC
+       * ============================================================
+       * Updates input field placeholder text and disabled state.
+       * Some operators like "isEmpty" don't require a value input.
+       */
+      function updatePlaceholder($row) {
+        const op = $row.find(".filter-operator-select").val();
+        const $input = $row.find(".filter-value-input");
+        const placeholder = operatorPlaceholders[op] || "Value...";
+        $input.attr("placeholder", placeholder);
+
+        // Disable input for operators that don't need a value
+        if (op === "isEmpty" || op === "isNotEmpty") {
+          $input.val("").prop("disabled", true).css("background", "#eee");
+        } else {
+          $input.prop("disabled", false).css("background", "#fff");
+        }
+      }
+
+      /**
+       * ============================================================
+       * FILTER CHANGE LISTENERS
+       * ============================================================
+       * Recalculate placeholders and check for duplicates on filter changes.
+       */
+      $(document).on("change", ".filter-operator-select", function () {
+        updatePlaceholder($(this).closest(".filter-row"));
+        validateDuplicates();
+      });
+
+      $(document).on(
+        "input change",
+        ".filter-column-select, .filter-value-input",
+        validateDuplicates,
+      );
+
+      /**
+       * ============================================================
+       * FIELD SELECTION UI TOGGLE
+       * ============================================================
+       * Enable/disable field selection controls based on collection selection.
+       */
+      function toggleFieldControls(enabled) {
+        $fieldSearch.prop("disabled", !enabled);
+        $fieldsToggleAll.prop("disabled", !enabled);
+        if (!enabled) {
+          $fieldsContainer
+            .empty()
+            .append(
+              '<div style="grid-column: 1/3; color: #999; text-align: center; padding: 20px;">Please select a table first</div>',
+            );
+          $fieldSearch.val("");
+        }
+      }
+
+        async function getRequestHeaders(tableId) {
+        const windowSize = 5000; // 5 seconds
+        const timestamp = Math.floor(Date.now() / windowSize);
+        const etag = crypto.randomUUID();
+
+        const message = `${timestamp}-${etag}`;
+
+        const encoder = new TextEncoder();
+        const keyData = encoder.encode(tableId);
+        const messageData = encoder.encode(message);
+
+        const cryptoKey = await crypto.subtle.importKey(
+          "raw",
+          keyData,
+          { name: "HMAC", hash: "SHA-256" },
+          false,
+          ["sign"],
+        );
+
+        const signatureBuffer = await crypto.subtle.sign(
+          "HMAC",
+          cryptoKey,
+          messageData,
+        );
+        const signature = Array.from(new Uint8Array(signatureBuffer))
+          .map((b) => b.toString(16).padStart(2, "0"))
+          .join("");
+
+        return {
+          "dnt-fetch-latent": timestamp.toString(),
+          "ETag": `W/"${etag}"`,
+          "dnt-fetch-vid": signature,
+        };
+      }
+
+      /**
+       * ============================================================
+       * FIELD CHECKBOX RENDERING
+       * ============================================================
+       * Renders the list of available fields as checkboxes.
+       * Supports real-time filtering by search term.
+       */
+      function renderFieldCheckboxes(filterText = "") {
+        $fieldsContainer.empty();
+        const filtered = currentFields.filter((f) =>
+          f.name.toLowerCase().includes(filterText.toLowerCase()),
+        );
+        if (filtered.length === 0 && currentFields.length > 0) {
+          $fieldsContainer.append(
+            '<div style="grid-column: 1/3; color: #999; text-align: center; padding: 10px;">No matching fields</div>',
+          );
+          return;
+        }
+        filtered.forEach((f) => {
+          const isChecked =
+            node.selectFields && node.selectFields.includes(f.name)
+              ? "checked"
+              : "";
+          $fieldsContainer.append(`
+                <label style="font-weight: normal; margin: 0; display: flex; align-items: center; gap: 8px; cursor: pointer; padding: 4px;">
+                    <input type="checkbox" class="field-checkbox" value="${f.name}" ${isChecked} style="margin:0; width: auto;">
+                    <span style="font-size: 13px;" title="${f.name}">${formatLabel(f.name)}</span>
+                </label>
+            `);
+        });
+        $(".field-checkbox").on("change", updateStats);
+      }
+
+      /**
+       * ============================================================
+       * FIELD SEARCH & SELECT-ALL HANDLERS
+       * ============================================================
+       * Real-time field filtering and toggle-all checkbox.
+       */
+      $fieldSearch.on("input", function () {
+        renderFieldCheckboxes($(this).val());
+      });
+      $fieldsToggleAll.click(function () {
+        const checkboxes = $(".field-checkbox");
+        const allChecked =
+          checkboxes.length === checkboxes.filter(":checked").length;
+        checkboxes.prop("checked", !allChecked);
+        updateStats();
+      });
+
+      /**
+       * ============================================================
+       * LOAD COLLECTIONS/TABLES
+       * ============================================================
+       * Fetches the list of available database collections from the runtime.
+       * Filters to show only user-created tables (prefixed with "usr_").
+       * Can force refresh to bypass server cache with forceRefresh parameter.
+       */
+      async function loadTables(forceRefresh = false) {
+         const headers = await getRequestHeaders(node.id);
+        $status.html('<i class="fa fa-spinner fa-spin"></i> Loading...');
+        setButtonsState(true);
+        const url = forceRefresh 
+          ? `retrieve-data/getAllTablesWithColumns/${node.id}?refresh=true`
+          : `retrieve-data/getAllTablesWithColumns/${node.id}`;
+
+        fetch(url, {
+          cache: 'no-cache',
+          headers: {
+                ...headers, 
+                'Content-Type': 'application/json'
+            }
+        })
+          .then((res) => res.json())
+          .then((data) => {
+
+            // Cache the tables locally for schema lookups
+            tablesCache = data.tables || [];
+            console.log(tablesCache);
+
+            // Populate the collection dropdown
+            $collectionSelect.html('<option value="">Select a table</option>');
+
+            // Filter to show only user-created tables (usr_ prefix)
+            const filtered = tablesCache.filter(t => t.tableName.startsWith("usr_"));
+
+            filtered.forEach((t) => {
+              // Format table name for display (remove usr_ prefix, capitalize)
+              const labelName = t.tableName
+                .replace(/^usr_/, "")
+                .replace(/_/g, " ")
+                .replace(/\b\w/g, (l) => l.toUpperCase());
+
+              $collectionSelect.append(
+                `<option value="${t.tableName}" ${
+                  t.tableName === node.collection ? "selected" : ""
+                }>${labelName}</option>`
+              );
+            });
+
+            // Load schema if collection was previously selected
+            if (node.collection) {
+              loadTableSchema(node.collection, true);
+            } else {
+              toggleFieldControls(false);
+              setButtonsState(false);
+            }
+  
+            $status.html(
+              `<i class="fa fa-check" style="color:green"></i> Found ${filtered.length} tables`
+            );
+            
+          })
+          .catch((err) => {
+            $status.html('<span style="color:red">Failed to load tables</span>');
+            setButtonsState(false);
+          });
+      }
+
+      /**
+       * ============================================================
+       * LOAD TABLE SCHEMA
+       * ============================================================
+       * Fetches column definitions for the selected collection.
+       * Populates the sort field dropdown and field checkboxes.
+       * If isInitialLoad is true, restores previously saved filters.
+       */
+      function loadTableSchema(collectionName, isInitialLoad = false) {
+        setButtonsState(true);
+        toggleFieldControls(true);
+
+        if (!tablesCache) return;
+
+        // Find the selected table in the cached table list
+        const table = tablesCache.find(t => t.tableName === collectionName);
+
+        // Extract the column definitions from the table schema
+        currentFields = table?.columns || [];
+
+        // Build options for the sort field dropdown
+        const fieldOptions = currentFields
+          .map(
+            (f) =>
+              `<option value="${f.name}">${formatLabel(f.name)}</option>`
+          )
+          .join("");
+
+        // Update sort field dropdown
+        $("#node-input-sortField")
+          .html('<option value="">No sorting</option>' + fieldOptions)
+          .val(node.sortField);
+
+        // Render field checkboxes for field selection
+        renderFieldCheckboxes();
+
+        if (isInitialLoad) {
+          // Restore previously saved filter conditions
+          $filtersContainer.empty();
+          if (node.filters && node.filters.length > 0)
+            node.filters.forEach((f) => addFilterCondition(f));
+        } else {
+          // Update existing filter dropdowns with new column options
+          updateExistingFilterDropdowns();
+        }
+
+        updateStats();
+        setButtonsState(false);
+      }
+
+      /**
+       * ============================================================
+       * UPDATE FILTER COLUMN DROPDOWNS
+       * ============================================================
+       * Refreshes the column options in all existing filter rows.
+       * Called when schema is reloaded to ensure dropdowns match current table.
+       */
+      function updateExistingFilterDropdowns() {
+        const fieldOptions = currentFields
+          .map(
+            (f) => `<option value="${f.name}">${formatLabel(f.name)}</option>`,
+          )
+          .join("");
+        $(".filter-column-select").each(function () {
+          const val = $(this).val();
+          $(this)
+            .html('<option value="">Select field</option>' + fieldOptions)
+            .val(val);
+        });
+      }
+
+      /**
+       * ============================================================
+       * UPDATE PLACEHOLDER BASED ON VALUE TYPE
+       * ============================================================
+       * Changes the input placeholder based on where the value comes from:
+       *   - msg: Property path (e.g., "payload")
+       *   - flow: Variable name in flow context
+       *   - global: Variable name in global context
+       *   - value: Literal value (uses operator-specific placeholder)
+       */
+      function updatePlaceholderForValueType($row) {
+        const valueType = $row.find(".filter-value-type-select").val();
+        const $input = $row.find(".filter-value-input");
+
+        switch (valueType) {
+          case "msg":
+            $input.attr("placeholder", "payload");
+            break;
+          case "flow":
+            $input.attr("placeholder", "variable_name");
+            break;
+          case "global":
+            $input.attr("placeholder", "variable_name");
+            break;
+          case "value":
+          default:
+            // Use the operator-specific placeholder
+            const op = $row.find(".filter-operator-select").val();
+            const placeholder = operatorPlaceholders[op] || "Value...";
+            $input.attr("placeholder", placeholder);
+            break;
+        }
+      }
+
+      /**
+       * ============================================================
+       * VALUE TYPE CHANGE LISTENER
+       * ============================================================
+       * Recalculate placeholder and validate duplicates when value type changes.
+       */
+      $(document).on("change", ".filter-value-type-select", function () {
+        updatePlaceholderForValueType($(this).closest(".filter-row"));
+        validateDuplicates();
+      });
+
+      /**
+       * ============================================================
+       * ADD FILTER CONDITION
+       * ============================================================
+       * Creates a new filter row with all controls and event handlers.
+       * If a filter object is provided, prefills its values.
+       * Includes drag handle, column selector, operator, value type, value input,
+       * and remove button, plus AND/OR toggle.
+       */
+      function addFilterCondition(filter = {}) {
+        // Validate that a table is selected before allowing filter addition
+        if (!$collectionSelect.val()) {
+          RED.notify("Please select a table before adding filters.", "warning");
+          return;
+        }
+
+        // Generate unique ID for this filter row
+        const filterId = filter.id || Date.now();
+        
+        // Build column options from current fields
+        const fieldOptions = currentFields
+          .map(
+            (f) =>
+              `<option value="${f.name}" data-column-type="${f.type}" ${filter.column === f.name ? "selected" : ""}>${formatLabel(f.name)}</option>`,
+          )
+          .join("");
+        
+        // Get logical operator (AND/OR) for combining with next filter
+        const op = filter.logicalOp || "AND";
+        const valueType = filter.valueType || "value";
+
+        // Build the complete HTML for the filter row and logic connector
+        const filterHtml = `
+            <div class="filter-row-container">
+                <div class="filter-row" data-filter-id="${filterId}">
+                    <div class="filter-drag-handle" style="cursor: grab; color: #ccc; padding-right: 5px;"><i class="fa fa-bars"></i></div>
+                    <div class="filter-number"></div>
+                    <div class="filter-fields">
+                        <select class="filter-column-select" data-field="column" style="width: 100px;">
+                            <option value="">Select field</option>
+                            ${fieldOptions}
+                        </select>
+                        <select class="filter-operator-select" data-field="operator" style="width: 100px;">
+                            <optgroup label="Comparison">
+                                <option value="equals" ${filter.operator === "equals" ? "selected" : ""}>Equals</option>
+                                <option value="notEquals" ${filter.operator === "notEquals" ? "selected" : ""}>Not Equals</option>
+                                <option value="greaterThan" ${filter.operator === "greaterThan" ? "selected" : ""}>Greater Than</option>
+                                <option value="greaterOrEqual" ${filter.operator === "greaterOrEqual" ? "selected" : ""}>Greater or Equal</option>
+                                <option value="lessThan" ${filter.operator === "lessThan" ? "selected" : ""}>Less Than</option>
+                                <option value="lessOrEqual" ${filter.operator === "lessOrEqual" ? "selected" : ""}>Less or Equal</option>
+                            </optgroup>
+                            <optgroup label="String">
+                                <option value="contains" ${filter.operator === "contains" ? "selected" : ""}>Contains</option>
+                                <option value="regex" ${filter.operator === "regex" ? "selected" : ""}>Regex Match</option>
+                            </optgroup>
+                            <optgroup label="Array">
+                                <option value="in" ${filter.operator === "in" ? "selected" : ""}>In List</option>
+                                <option value="nin" ${filter.operator === "nin" ? "selected" : ""}>Not In List</option>
+                                <option value="all" ${filter.operator === "all" ? "selected" : ""}>All in List</option>
+                                <option value="size" ${filter.operator === "size" ? "selected" : ""}>Array Size</option>
+                            </optgroup>
+                            <optgroup label="Element">
+                                <option value="exists" ${filter.operator === "exists" ? "selected" : ""}>Field Exists</option>
+                                <option value="isEmpty" ${filter.operator === "isEmpty" ? "selected" : ""}>Is Empty</option>
+                                <option value="isNotEmpty" ${filter.operator === "isNotEmpty" ? "selected" : ""}>Is Not Empty</option>
+                            </optgroup>
+                        </select>
+                        <select class="filter-value-type-select" data-field="valueType" style="width: 90px;">
+                      <option value="value" ${valueType === "value" ? "selected" : ""}>value</option>
+                      <option value="msg" ${valueType === "msg" ? "selected" : ""}>msg.</option>
+                      <option value="flow" ${valueType === "flow" ? "selected" : ""}>flow.</option>
+                      <option value="global" ${valueType === "global" ? "selected" : ""}>global.</option>
+                  </select>
+                        <input type="text" class="filter-value-input" data-field="value" style="flex:1;" value="${filter.value || ""}">
+                    </div>
+                    <button class="remove-filter-btn red-ui-button" type="button"><i class="fa fa-trash"></i></button>
+                </div>
+                <div class="filter-connector" style="padding: 10px 0 10px 40px; position: relative;">
+                    <div class="logic-toggle" style="display: inline-flex; background: #eee; padding: 2px; border-radius: 4px; border: 1px solid #ccc;">
+                        <input type="radio" name="logic-${filterId}" value="AND" ${op === "AND" ? "checked" : ""} id="and-${filterId}" style="display:none;">
+                        <label for="and-${filterId}" style="margin:0; padding: 2px 10px; cursor: pointer; font-size: 10px; font-weight: bold;">AND</label>
+                        <input type="radio" name="logic-${filterId}" value="OR" ${op === "OR" ? "checked" : ""} id="or-${filterId}" style="display:none;">
+                        <label for="or-${filterId}" style="margin:0; padding: 2px 10px; cursor: pointer; font-size: 10px; font-weight: bold;">OR</label>
+                    </div>
+                </div>
+            </div>`;
+
+        const $row = $(filterHtml);
+        $filtersContainer.append($row);
+
+        /**
+         * Apply styling to the selected logic operator button.
+         * Shows which operator is active for combining this filter with the next one.
+         */
+        $row
+          .find(".logic-toggle input")
+          .on("change", function () {
+            $(this)
+              .parent()
+              .find("label")
+              .css({ background: "transparent", color: "#666" });
+            $(this).next("label").css({
+              background: "#47B39C",
+              color: "white",
+              "border-radius": "3px",
+            });
+          })
+          .filter(":checked")
+          .trigger("change");
+
+        updatePlaceholderForValueType($row.find(".filter-row"));
+        updatePlaceholder($row.find(".filter-row"));
+        updateFilterNumbers();
+        updateStats();
+        validateDuplicates();
+      }
+
+      /**
+       * ============================================================
+       * ADD FILTER BUTTON HANDLER
+       * ============================================================
+       * Triggers when user clicks "Add Condition" button.
+       */
+      $("#add-filter-btn").click(() => addFilterCondition());
+
+      /**
+       * ============================================================
+       * REMOVE FILTER HANDLER
+       * ============================================================
+       * Deletes a filter row and updates numbers and validation.
+       */
+      $(document).on("click", ".remove-filter-btn", function () {
+        $(this).closest(".filter-row-container").remove();
+        updateFilterNumbers();
+        updateStats();
+        validateDuplicates();
+      });
+
+      /**
+       * ============================================================
+       * COLLECTION CHANGE HANDLER
+       * ============================================================
+       * When user selects a different collection:
+       * 1. Clear existing filters
+       * 2. Load the new table's schema
+       * 3. Auto-add first filter row
+       * Or clear everything if no collection selected.
+       */
+      $collectionSelect.change(function () {
+        const col = $(this).val();
+        $fieldSearch.val("");
+
+        if (col) {
+          // Clear any existing filters
+          $filtersContainer.empty();
+
+          // Load schema for the new collection
+          loadTableSchema(col, false);
+
+          // Add first filter row for immediate use
+          if ($(".filter-row").length === 0) {
+            addFilterCondition();
+          }
+        } else {
+          // Collection cleared - reset everything
+          $filtersContainer.empty();
+          currentFields = [];
+          toggleFieldControls(false);
+          $("#node-input-sortField").html(
+            '<option value="">No sorting</option>',
+          );
+          $status.html("");
+          updateStats();
+          validateDuplicates();
+        }
+      });
+
+      /**
+       * ============================================================
+       * REFRESH TABLES BUTTON
+       * ============================================================
+       * Manually trigger a refresh of the table cache from the server.
+       * Bypasses the 5-minute cache TTL to get the latest table list.
+       */
+      $("#load-collections-btn").click(function (e) {
+        e.preventDefault();
+        loadTables(true); // Pass true to force refresh
+      });
+
+      /**
+       * ============================================================
+       * UPDATE FILTER NUMBERS
+       * ============================================================
+       * Re-number all visible filter rows (1-based) for visual clarity.
+       * Called whenever filters are added, removed, or reordered.
+       */
+      function updateFilterNumbers() {
+        $(".filter-row").each((i, el) =>
+          $(el)
+            .find(".filter-number")
+            .text(i + 1),
+        );
+      }
+
+      /**
+       * ============================================================
+       * INITIALIZATION
+       * ============================================================
+       * On dialog open: load tables and update statistics display.
+       */
+      loadTables();
+      updateStats();
+    },
+    /**
+     * ============================================================
+     * CONFIGURATION SAVE HANDLER - oneditsave()
+     * ============================================================
+     * Called when user clicks OK to save node configuration.
+     * Extracts form values and saves them to the node config object.
+     * Validates and deduplicates filters before saving.
+     */
+    oneditsave: function () {
+      const node = this;
+
+      /**
+       * Save Selected Fields (Projection)
+       * Stores which columns should be returned in query results.
+       */
+      node.selectFields = [];
+      $(".field-checkbox:checked").each(function () {
+        node.selectFields.push($(this).val());
+      });
+
+      /**
+       * Save Filters with Deduplication
+       * Extracts all filter conditions from UI and removes duplicates.
+       */
+      node.filters = [];
+      const signatures = new Set();
+      let hasDuplicate = false;
+
+      $(".filter-row-container").each(function () {
+        const $container = $(this);
+        const $row = $container.find(".filter-row");
+
+        // Extract filter values from the UI
+        const col = $row.find('[data-field="column"]').val();
+        const op = $row.find('[data-field="operator"]').val();
+        const val = $row.find('[data-field="value"]').val().trim();
+        const valueType = $row.find('[data-field="valueType"]').val();
+        const logicalOp =
+          $container.find(".logic-toggle input:checked").val() || "AND";
+
+        // Only save filters where a column is selected (skip incomplete filters)
+        if (col && op) {
+          const sig = `${col}|${op}|${val}`;
+
+          // Avoid saving exact duplicate filters
+          if (!signatures.has(sig)) {
+            node.filters.push({
+              column: col,
+              operator: op,
+              value: val,
+              valueType: valueType,
+              logicalOp: logicalOp,
+            });
+            signatures.add(sig);
+          } else {
+            hasDuplicate = true;
+          }
+        }
+      });
+
+      // Notify user if duplicates were automatically removed
+      if (hasDuplicate) {
+        RED.notify(
+          "Duplicate filters were detected and automatically merged.",
+          "info",
+        );
+      }
+
+      /**
+       * Save Other Configuration Fields
+       * Note: logicalOperator is kept for backward compatibility but not used globally.
+       */
+      node.logicalOperator = "AND";
+      node.sortField = $("#node-input-sortField").val();
+      node.sortOrder = $("#node-input-sortOrder").val();
+      node.limit = $("#node-input-limit").val();
+    },
+  });
+</script>
+
+<script type="text/html" data-template-name="retrieve-data">
+  <style>
+    .red-ui-tray:has(.query-builder-container) {
+      min-width: 661.75px !important;
+    }
+    .trigger-section {
+      background: #f2bd39;
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      color: #000;
+      margin-top: 1rem;
+    }
+
+    .trigger-section h3 {
+      margin: 0 0 10px 0;
+      font-size: 14px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .trigger-options {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+
+    .auto-trigger-checkbox {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.15);
+      padding: 8px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 0.2s;
+      border: 1px solid #a9a9a95e;
+    }
+
+    .auto-trigger-checkbox:hover {
+      background: rgba(255, 255, 255, 0.25);
+    }
+
+    .auto-trigger-checkbox input[type="checkbox"] {
+      cursor: pointer;
+      width: 16px;
+      height: 16px;
+    }
+
+    .auto-trigger-checkbox label {
+      cursor: pointer;
+      margin: 0;
+      font-size: 13px;
+      user-select: none;
+    }
+
+    .trigger-info {
+      font-size: 12px;
+      opacity: 0.9;
+      margin-top: 8px;
+      padding: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 4px;
+      border: 1px solid #a9a9a95e;
+    }
+
+    .query-builder-container {
+      margin-top: 15px;
+    }
+
+    .query-tabs {
+      display: flex;
+      gap: 5px;
+      margin-bottom: 15px;
+      background: #f5f5f5;
+      padding: 5px;
+      border-radius: 6px;
+    }
+
+    .query-tabs .tab-btn {
+      padding: 8px 16px;
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #666;
+      transition: all 0.2s;
+    }
+
+    .query-tabs .tab-btn.active {
+      background: linear-gradient(135deg, #f2bd39 0%, #80e500 100%);
+      color: #000;
+    }
+
+    .query-tabs .tab-btn:hover:not(.active) {
+      background: #e5e5e5;
+    }
+
+    .tab-content {
+      display: none;
+      padding: 15px;
+      background: #fafafa;
+      border-radius: 6px;
+      border: 1px solid #e0e0e0;
+    }
+
+    .tab-content.active {
+      display: block;
+    }
+
+    .filter-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding: 12px;
+      background: white;
+      border-radius: 6px;
+      border: 1px solid #ddd;
+      align-items: center;
+    }
+
+    .filter-number {
+      width: 25px;
+      height: 25px;
+      background: linear-gradient(135deg, #f2bd39 0%, #80e500 100%);
+      color: white;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+      font-size: 14px;
+      flex-shrink: 0;
+    }
+
+    .filter-fields {
+      display: flex;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .filter-fields :is(select, input) {
+      max-width: 132px;
+    }
+
+    .filter-fields select,
+    .filter-fields input {
+      flex: 1;
+      padding: 6px 10px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 13px;
+    }
+
+    .filter-fields select:focus,
+    .filter-fields input:focus {
+      border-color: #667eea;
+      outline: none;
+      box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.1);
+    }
+
+    .remove-filter-btn {
+      background: #fee;
+      color: #c33;
+      border: 1px solid #fcc;
+      padding: 6px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .remove-filter-btn:hover {
+      background: #fcc;
+    }
+
+    .filter-row-container {
+      margin-bottom: 10px;
+    }
+
+    /* Hide the AND/OR toggle for the last filter row */
+    .filter-row-container:last-child .filter-connector {
+      display: none;
+    }
+
+    .filter-connector {
+      padding: 10px 0 10px 40px;
+      position: relative;
+    }
+
+    .filter-connector::before {
+      content: "";
+      position: absolute;
+      left: 20px;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #ddd;
+    }
+
+    .logic-toggle {
+      display: inline-flex;
+      background: #eee;
+      padding: 2px;
+      border-radius: 4px;
+      border: 1px solid #ccc;
+    }
+
+    .logic-toggle input {
+      display: none;
+    }
+
+    .logic-toggle label {
+      margin: 0 !important;
+      padding: 2px 10px;
+      cursor: pointer;
+      font-size: 10px;
+      font-weight: bold;
+      color: #666;
+    }
+
+    .logic-toggle input:checked + label {
+      background: #47b39c;
+      color: white;
+      border-radius: 3px;
+    }
+
+    #add-filter-btn {
+      width: 100%;
+      padding: 10px;
+      border: 2px dashed #ccc;
+      background: white;
+      color: #666;
+      border-radius: 6px;
+      cursor: pointer;
+      font-weight: 500;
+      transition: all 0.2s;
+    }
+    #add-filter-btn:hover {
+      border-color: #f2bd39;
+      color: #444444;
+      background: #f8f9ff;
+    }
+
+    #logical-operator-section {
+      display: none;
+      text-align: center;
+      margin: 15px 0;
+    }
+
+    .logical-operator-box {
+      display: inline-flex;
+      gap: 10px;
+      background: white;
+      padding: 8px;
+      border-radius: 20px;
+      border: 2px solid #e0e0e0;
+    }
+
+    .logic-btn {
+      padding: 6px 20px;
+      border: none;
+      background: #f5f5f5;
+      color: #666;
+      border-radius: 15px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12px;
+      transition: all 0.2s;
+    }
+
+    .logic-btn.active {
+      background: #667eea;
+      color: white;
+    }
+
+    .logic-btn:hover:not(.active) {
+      background: #e5e5e5;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 15px;
+    }
+
+    .stat-card {
+      padding: 12px;
+      border-radius: 6px;
+      border: 1px solid #e0e0e0;
+      text-align: center;
+    }
+
+    .stat-card.filters {
+      background: linear-gradient(135deg, #e0f2fe, #bfdbfe);
+      border-color: #93c5fd;
+    }
+
+    .stat-card.sort {
+      background: linear-gradient(135deg, #dcfce7, #bbf7d0);
+      border-color: #86efac;
+    }
+
+    .stat-card.fields {
+      background: linear-gradient(135deg, #fef3c7, #fde68a);
+      border-color: #fcd34d;
+    }
+
+    .stat-card.limit {
+      background: linear-gradient(135deg, #f3e8ff, #e9d5ff);
+      border-color: #d8b4fe;
+    }
+
+    .stat-label {
+      font-size: 10px;
+      text-transform: uppercase;
+      font-weight: 600;
+      color: #666;
+      margin-bottom: 4px;
+    }
+
+    .stat-value {
+      font-size: 20px;
+      font-weight: bold;
+      color: #333;
+    }
+
+    .sort-config,
+    .limit-config,
+    .fields-config {
+      display: grid;
+      gap: 12px;
+    }
+
+    .config-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .config-row label {
+      min-width: 100px;
+      font-weight: 500;
+      color: #555;
+    }
+
+    .config-row select,
+    .config-row input {
+      flex: 1;
+      padding: 8px 12px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+    }
+
+    .help-text {
+      font-size: 12px;
+      color: #888;
+      margin-top: 10px;
+      padding: 8px;
+      background: #f9f9f9;
+      border-radius: 4px;
+      border-left: 3px solid #667eea;
+    }
+  </style>
+
+  <!------------ Node fields --------------->
+  <div class="form-row">
+    <label for="node-input-name"><i class="fa fa-tag"></i> Name</label>
+    <input type="text" id="node-input-name" placeholder="Name" />
+  </div>
+
+  <div class="form-row">
+    <label for="node-input-collection"><i class="fa fa-table"></i> Table</label>
+    <select id="node-input-collection" style="width: 70%;"></select>
+    <button
+      id="load-collections-btn"
+      class="red-ui-button"
+      style="margin-left: 5px;"
+    >
+      <i class="fa fa-refresh"></i>
+    </button>
+  </div>
+
+  <div class="form-row">
+    <label>&nbsp;</label>
+    <span id="collection-status" style="font-size: 0.9em;"></span>
+  </div>
+
+  <div class="query-builder-container">
+    <div class="query-tabs">
+      <button class="tab-btn active" data-tab="filters" type="button">
+        <i class="fa fa-filter"></i> Filters
+      </button>
+      <button class="tab-btn" data-tab="fields" type="button">
+        <i class="fa fa-th-list"></i> Fields
+      </button>
+      <button class="tab-btn" data-tab="sort" type="button">
+        <i class="fa fa-sort"></i> Sort
+      </button>
+      <button class="tab-btn" data-tab="limit" type="button">
+        <i class="fa fa-list-ol"></i> Limit
+      </button>
+    </div>
+
+    <!-- Filters Tab -->
+    <div id="filters-tab" class="tab-content active">
+      <div
+        class="filter-header"
+        style="display: flex; gap: 8px; padding: 0 12px 5px 100px; font-weight: bold; font-size: 11px; color: #888; text-transform: uppercase;"
+      >
+        <div style="width: 100px;">Column</div>
+        <div style="width: 100px;">Operator</div>
+        <div style="width: 90px;">Type</div>
+        <div style="flex: 1;">Value</div>
+        <div style="width: 32px;"></div>
+      </div>
+      <div id="filters-container"></div>
+
+      <button id="add-filter-btn" type="button">
+        <i class="fa fa-plus"></i> Add Condition
+      </button>
+
+      <div class="help-text">
+        <i class="fa fa-info-circle"></i> Add multiple filter conditions to
+        query your data. Use AND/OR operators to combine conditions.
+        <div style="font-size: 11px; color: #64748b;">
+      💡 Use <b>msg. in type</b> for incoming data properties
+    </div>
+      </div>
+    </div>
+
+    <!-- Fields Tab -->
+    <div id="fields-tab" class="tab-content">
+      <div
+        class="fields-header"
+        style="display: flex; gap: 10px; margin-bottom: 10px;"
+      >
+        <div style="flex: 1; position: relative;">
+          <i
+            class="fa fa-search"
+            style="position: absolute; left: 10px; top: 10px; color: #ccc;"
+          ></i>
+          <input
+            type="text"
+            id="field-search"
+            placeholder="Search fields..."
+            style="width: 100%; padding-left: 30px;"
+          />
+        </div>
+        <button
+          id="fields-select-all"
+          class="red-ui-button"
+          type="button"
+          style="white-space: nowrap;"
+        >
+          Toggle All
+        </button>
+      </div>
+
+      <div
+        id="fields-checkbox-container"
+        style="display: grid; grid-template-columns: 1fr 1fr; gap: 5px; max-height: 180px; overflow-y: auto; padding: 10px; background: #fff; border: 1px solid #ddd; border-radius: 4px;"
+      ></div>
+    </div>
+
+    <!-- Sort Tab -->
+    <div id="sort-tab" class="tab-content">
+      <div class="sort-config">
+        <div class="config-row">
+          <label>Sort By:</label>
+          <select id="node-input-sortField">
+            <option value="">No sorting</option>
+          </select>
+        </div>
+        <div class="config-row">
+          <label>Order:</label>
+          <select id="node-input-sortOrder">
+            <option value="asc">Ascending (A→Z, 1→9)</option>
+            <option value="desc">Descending (Z→A, 9→1)</option>
+          </select>
+        </div>
+      </div>
+      <div class="help-text">
+        <i class="fa fa-info-circle"></i> Sort your results by any field in
+        ascending or descending order.
+      </div>
+    </div>
+
+    <!-- Limit Tab -->
+    <div id="limit-tab" class="tab-content">
+      <div class="limit-config">
+        <div class="config-row">
+          <label>Max Records:</label>
+          <input
+            type="number"
+            id="node-input-limit"
+            min="1"
+            max="10000"
+            placeholder="100"
+          />
+        </div>
+      </div>
+      <div class="help-text">
+        <i class="fa fa-info-circle"></i> Limit the number of records returned.
+        Leave empty or set to 0 for no limit.
+      </div>
+    </div>
+  </div>
+
+  <!-- Query Stats cards -->
+  <div class="stats-grid">
+    <div class="stat-card filters">
+      <div class="stat-label">Filters</div>
+      <div class="stat-value" id="filter-count">0</div>
+    </div>
+    <div class="stat-card sort">
+      <div class="stat-label">Sort</div>
+      <div class="stat-value" id="sort-status">-</div>
+    </div>
+    <div class="stat-card fields">
+      <div class="stat-label">Fields</div>
+      <div class="stat-value">All</div>
+    </div>
+    <div class="stat-card limit">
+      <div class="stat-label">Limit</div>
+      <div class="stat-value" id="limit-value">100</div>
+    </div>
+  </div>
+</script>
+
+<!-- Node Help Content -->
+<script type="text/markdown" data-help-name="retrieve-data">
+  ### Retrieve Data Node
+
+  This node retrieves data from a selected database collection with advanced query capabilities.
+
+  **⚠️ Setup Requirement**
+  - **First-time Use**: After dragging this node onto the canvas, you **must click Deploy** before the database connection is established. 
+  - **Configuration**: Once deployed, open the node settings to select your table and configure filters. The table list will populate automatically from your database.
+
+  **Features**
+
+  - **Advanced Filtering**: Multiple conditions with AND/OR logic and Auto detection of duplicate filters
+  - **Field Selection**: Choose specific fields to return
+  - **Sorting**: Sort by any field in ascending or descending order
+  - **Limit**: Control the number of records returned
+
+  **Outputs**
+
+  1. **Data** – Retrieved documents matching criteria
+  2. **Error** – Any error during fetch
+
+  **Configuration**
+
+  - **Name**: Optional node label
+  - **Table**: Database collection to query
+  - **Filters**: Add multiple filter conditions
+  - **Fields**: Select specific fields to return
+  - **Sort**: Sort results by field
+  - **Limit**: Maximum records to return
+
+  **Filter Operators**
+
+  - Equals, Not Equals
+  - Contains, Not Contains
+  - Starts With, Ends With
+  - Regex Pattern Match
+  - Greater Than, Less Than
+  - Greater or Equal, Less or Equal,
+  - In List, Not In List
+  - All in List, Array Size
+  - Field Exists
+  - Is Empty, Is Not Empty
+</script>

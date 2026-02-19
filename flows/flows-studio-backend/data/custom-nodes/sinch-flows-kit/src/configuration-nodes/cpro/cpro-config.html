@@ -1,0 +1,141 @@
+<script type="text/javascript">
+    RED.nodes.registerType('cpro-config', {
+        category: 'config',
+        defaults: {
+            name: { value: "" },
+            host: { value: "Not Loaded, please refresh" },
+            lastRefresh: { value: "Never" },
+            cproSettings: { value: {} }
+        },
+        label: function () {
+            return this.name || "CPro Config";
+        },
+        oneditprepare: function () {
+
+            // Prevent multiple instances
+            const existing = [];
+            RED.nodes.eachConfig(function (n) {
+                if (n.type === "cpro-config") {
+                    existing.push(n);
+                }
+            });
+
+            if (existing.length > 1 || (existing.length === 1 && existing[0].id !== this.id)) {
+                RED.notify("Only one instance of this config node is allowed.", "error");
+                $("#node-config-dialog-ok").prop("disabled", true);
+                $("#node-config-dialog-cancel").click();
+                return;
+            }
+
+            const node = this;
+            const $refreshButton = $("#cpro-refresh-btn");
+            const $loader = $("#loader-indicator");
+            const $host = $("#node-config-input-host");
+            const $lastRefresh = $("#node-config-input-lastRefresh");
+            const $lastRefreshDisplay = $("#last-refresh-display");
+
+            // Set default values on open
+            $host.val(node.host);
+            $lastRefresh.val(node.lastRefresh);
+            $lastRefreshDisplay.text(node.lastRefresh);
+
+            $refreshButton.on("click", function () {
+                $refreshButton.prop("disabled", true);
+                $loader.show();
+
+                $.ajax({
+                    type: "GET",
+                    url: "cpro-config/fetch",
+                    contentType: "application/json",
+
+                    success: function (res) {
+                        RED.notify("Configuration refreshed", "success");
+
+                        if (res.host) {
+                            $host.val(res.host);
+                            node.host = res.host;
+                        }
+
+                        if (res.lastRefresh) {
+                            const refreshed = new Date(res.lastRefresh).toLocaleString();
+                            $lastRefresh.val(refreshed);
+                            $lastRefreshDisplay.text(refreshed);
+                            node.lastRefresh = refreshed;
+                        }
+
+                        // Update internal cache
+                        node.cproSettings = res;
+                    },
+
+                    error: function (error) {
+                        RED.notify("Refresh failed", "error");
+                        console.error(error);
+                    },
+
+                    complete: function () {
+                        $refreshButton.prop("disabled", false);
+                        $loader.hide();
+                    }
+                });
+            });
+        }
+    });
+</script>
+
+<script type="text/html" data-template-name="cpro-config">
+
+    <div class="form-row">
+        <label for="node-config-input-name"><i class="fa fa-tag"></i> Name</label>
+        <input type="text" id="node-config-input-name">
+    </div>
+    <div class="form-row">
+        <div style="display: flex; align-items: center; width:100%;">
+            <label><i class="fa fa-bookmark"></i> Host</label>
+
+            <div style="flex-grow: 1; position: relative;">
+                <input 
+                    type="text" 
+                    id="node-config-input-host" 
+                    style="width: 100%; background:#f8f8f8;" 
+                    readonly
+                >
+
+                <!-- Loader -->
+                <div id="loader-indicator" 
+                     style="display: none; position: absolute; right: 8px; top: 4px;">
+                    <svg style="width: 22px; fill: none; stroke: #a0a0a0; stroke-width: 12;" viewBox="0 0 100 100">
+                        <path d="M 50 10 A 40 40 0 1 0 50 90">
+                            <animateTransform 
+                                attributeName="transform" 
+                                type="rotate" 
+                                dur="1s" 
+                                from="0 50 50" 
+                                to="360 50 50" 
+                                repeatCount="indefinite" />
+                        </path>
+                    </svg>
+                </div>
+            </div>
+
+            <button class="red-ui-button" id="cpro-refresh-btn" title="Refresh config">
+                <i class="fa fa-repeat"></i>
+            </button>
+        </div>
+    </div>
+
+    <div class="form-row" style="display: flex; justify-content: end;">
+        <small>
+            <em>Last refresh: </em>
+            <span id="last-refresh-display"></span>
+        </small>
+        <input type="hidden" id="node-config-input-lastRefresh">
+    </div>
+
+    <div class="form-row">
+        <small style="color:#888">
+            Configuration is managed by Sinch Flows.<br>
+            Manual refresh only. No user input allowed.
+        </small>
+    </div>
+
+</script>
