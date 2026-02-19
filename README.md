@@ -5,7 +5,7 @@ This repository contains a Docker-based setup for a MERN application integrated 
 ## Architecture
  
 - **MERN (flows)** Main application
-- **Node-RED (flowsbuilder)** Flow builder and automation
+- **Node-RED (flows-builder)** Flow builder and automation
 - **Redis** Session & chat persistence
 - **Workers** Background session persistence jobs
 - **Docker Compose** Orchestration
