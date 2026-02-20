@@ -598,12 +598,14 @@
             },
             "retrieve-data": {
                 "name": "retrieve-data",
-                "types": [],
+                "types": [
+                    "retrieve-data"
+                ],
                 "enabled": true,
                 "local": true,
                 "user": false,
                 "module": "sinch-flows-kit",
-                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/retrive-data/retrieve-data.js"
+                "file": "/app/data/node_modules/sinch-flows-kit/src/nodes/retrieve-data/retrieve-data.js"
             }
         }
     }

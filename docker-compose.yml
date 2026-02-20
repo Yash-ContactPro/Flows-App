@@ -1,12 +1,13 @@
 services:
   flows-backend:
-    build: ./flows/backend
+    image: yashcontactpro/flows-app:backend-${TAG:-latest}
+    pull_policy: always
     expose:
       - "5000"
     env_file:
       - .env
     volumes:
-      - ./envs/backend.env:/app/.env
+      - .env:/app/.env
     restart: unless-stopped
     depends_on:
       mongo:
@@ -23,6 +24,8 @@ services:
        FLOWS_API_URL : http://flows-studio-backend:8000
 
 
+
+
     logging:
       driver: "json-file"
       options:
@@ -32,18 +35,15 @@ services:
 
 
 
-
-
-
-
   flows-studio-backend:
-    build: ./flows/flows-studio-backend
+    image: yashcontactpro/flows-app:flows-studio-backend-${TAG:-latest}
+    pull_policy: always
     expose:
       - "8000"
     env_file:
       - .env
     volumes:
-      - ./flows/flows-studio-backend/data:/app/data
+      - studio_data:/app/data
     restart: unless-stopped
     healthcheck:  # Added: assume /health endpoint; adjust if your app uses a different one
       test: ["CMD", "node", "-e", "require('http').get('http://localhost:8000/health', (res) => process.exit(res.statusCode >= 200 && res.statusCode < 300 ? 0 : 1)).on('error', () => process.exit(1))"]
@@ -62,9 +62,13 @@ services:
 
 
 
+
+
+
+
   flows-frontend:
-    build:
-      context: ./flows/frontend
+    image: yashcontactpro/flows-app:frontend-${TAG:-latest}
+    pull_policy: always
     expose:
       - "80"
     restart: unless-stopped
@@ -82,6 +86,10 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+
+
+
 
 
 
@@ -108,6 +116,8 @@ services:
         condition: service_healthy
 
 
+
+
   redis:
     image: redis/redis-stack:latest
     container_name: redis-stack
@@ -116,6 +126,7 @@ services:
       - "6379:6379"
     volumes:
       - ./redis-data:/data
+      - redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -128,11 +139,9 @@ services:
         max-size: "10m"
         max-file: "3"
 
-
-
-
   session-persist-worker:
-    build: ./workers/session-persist
+    image: yashcontactpro/flows-app:session-persist-worker-${TAG:-latest}
+    pull_policy: always
     depends_on:
       redis:
         condition: service_healthy
@@ -146,6 +155,8 @@ services:
         max-file: "3"
 
 
+
+
   mongo:
     image: mongo:latest
     container_name: mongo
@@ -156,7 +167,7 @@ services:
       MONGO_INITDB_ROOT_USERNAME: sinch
       MONGO_INITDB_ROOT_PASSWORD: sinch123
     volumes:
-      - ./mongo-data:/data/db
+      - mongo_data:/data/db
     healthcheck:
       test: ["CMD-SHELL", 'mongosh -u ${MONGO_INITDB_ROOT_USERNAME} -p ${MONGO_INITDB_ROOT_PASSWORD} --authenticationDatabase admin --eval "db.adminCommand(\"ping\")"']  # Fixed: added auth
       interval: 10s
@@ -170,7 +181,15 @@ services:
         max-file: "3"
 
 
+
+
 # Explicit network for isolation/clarity (all services attach by default)
 networks:
   default:
     driver: bridge
+
+
+volumes:
+  studio_data:
+  mongo_data:  
+

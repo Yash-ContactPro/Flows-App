@@ -6,4 +6,9 @@ build
 Dockerfile
 npm-debug.log
 .env
-data/
+**/node_modules/**
+**/node_modules
+node_modules
+node_modules/**
+data/node_modules
+data/**/node_modules

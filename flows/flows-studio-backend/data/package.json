@@ -6,8 +6,5 @@
     "dependencies": {
         "mongoose": "^9.2.0",
         "mustache": "^4.2.0",
-        "node-red-contrib-insert-data": "file:custom-nodes/node-red-contrib-insert-data",
-        "node-red-contrib-retrieve-data": "file:custom-nodes/node-red-contrib-retrieve-data",
-        "sinch-flows-kit": "file:custom-nodes/sinch-flows-kit"
     }
 }

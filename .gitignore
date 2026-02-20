@@ -38,6 +38,12 @@ configs/config.js
 # Ignore local database data
 mongo-data/
 
+docker-compose copy.yml
+docker-compose copy 2.yml
+docker-compose copy 3.yml
+docker-compose--pushed.yml
+
+
 # ==========================================
 # 4. Build & Distribution (Handled by Docker)
 # ==========================================
