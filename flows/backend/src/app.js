@@ -52,6 +52,7 @@ const app = express();
  * ---------------------------------------------------
  */
 const allowedOrigins = [
+  "https://demo.flows.me",
   "http://localhost",
   "http://localhost:5173",
   "http://localhost:5174",
