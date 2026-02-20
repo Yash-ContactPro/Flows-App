@@ -6,5 +6,6 @@
     "dependencies": {
         "mongoose": "^9.2.0",
         "mustache": "^4.2.0",
+        "sinch-flows-kit": "file:../src/custom-nodes/sinch-flows-kit"
     }
 }
